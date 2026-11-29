@@ -113,43 +113,60 @@ pub fn upsert(connection: &Connection, record: &OrderRecord) -> Result<(), Greed
     Ok(())
 }
 
-// Only tests read orders back for now; the slippage and history changes that follow use it.
+const COLUMNS: &str = "id, symbol, asset_class, side, order_type, time_in_force, status,
+    quantity, notional, filled_quantity, limit_price, stop_price,
+    created_at, submitted_at, filled_at,
+    reference_price, average_fill_price, slippage_bps, is_simulated";
+
+fn from_row(row: &duckdb::Row<'_>) -> duckdb::Result<OrderRecord> {
+    Ok(OrderRecord {
+        id: row.get(0)?,
+        symbol: row.get(1)?,
+        asset_class: row.get(2)?,
+        side: row.get(3)?,
+        order_type: row.get(4)?,
+        time_in_force: row.get(5)?,
+        status: row.get(6)?,
+        quantity: row.get(7)?,
+        notional: row.get(8)?,
+        filled_quantity: row.get(9)?,
+        limit_price: row.get(10)?,
+        stop_price: row.get(11)?,
+        created_at: row.get::<_, NaiveDateTime>(12)?.to_utc(),
+        submitted_at: row.get::<_, Option<NaiveDateTime>>(13)?.map(|t| t.to_utc()),
+        filled_at: row.get::<_, Option<NaiveDateTime>>(14)?.map(|t| t.to_utc()),
+        reference_price: row.get(15)?,
+        average_fill_price: row.get(16)?,
+        slippage_bps: row.get(17)?,
+        is_simulated: row.get(18)?,
+    })
+}
+
+// Only tests read a single order back for now; the history change that follows uses the table too.
 #[allow(dead_code)]
 pub fn find(connection: &Connection, id: &str) -> Result<Option<OrderRecord>, GreedError> {
     let record = connection
         .query_row(
-            "SELECT id, symbol, asset_class, side, order_type, time_in_force, status,
-                    quantity, notional, filled_quantity, limit_price, stop_price,
-                    created_at, submitted_at, filled_at,
-                    reference_price, average_fill_price, slippage_bps, is_simulated
-             FROM orders WHERE id = ?1",
+            &format!("SELECT {COLUMNS} FROM orders WHERE id = ?1"),
             params![id],
-            |row| {
-                Ok(OrderRecord {
-                    id: row.get(0)?,
-                    symbol: row.get(1)?,
-                    asset_class: row.get(2)?,
-                    side: row.get(3)?,
-                    order_type: row.get(4)?,
-                    time_in_force: row.get(5)?,
-                    status: row.get(6)?,
-                    quantity: row.get(7)?,
-                    notional: row.get(8)?,
-                    filled_quantity: row.get(9)?,
-                    limit_price: row.get(10)?,
-                    stop_price: row.get(11)?,
-                    created_at: row.get::<_, NaiveDateTime>(12)?.to_utc(),
-                    submitted_at: row.get::<_, Option<NaiveDateTime>>(13)?.map(|t| t.to_utc()),
-                    filled_at: row.get::<_, Option<NaiveDateTime>>(14)?.map(|t| t.to_utc()),
-                    reference_price: row.get(15)?,
-                    average_fill_price: row.get(16)?,
-                    slippage_bps: row.get(17)?,
-                    is_simulated: row.get(18)?,
-                })
-            },
+            from_row,
         )
         .optional()?;
     Ok(record)
+}
+
+/// Orders that have not reached an end state yet (see `Status::is_final`), oldest first, so a
+/// reconciliation pass knows which ones to ask the platform about.
+pub fn select_unfinished(connection: &Connection) -> Result<Vec<OrderRecord>, GreedError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {COLUMNS} FROM orders
+         WHERE status NOT IN ('filled', 'canceled', 'expired', 'rejected')
+         ORDER BY created_at ASC"
+    ))?;
+    let records = statement
+        .query_map([], from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(records)
 }
 
 #[cfg(test)]
@@ -255,6 +272,37 @@ mod test {
         assert_eq!(found.average_fill_price, Some(101.0));
         assert_eq!(found.filled_at, filled_order.filled_at);
         assert_eq!(found.reference_price, Some(100.0));
+    }
+
+    #[test]
+    fn select_unfinished_returns_only_orders_still_in_flight_oldest_first() {
+        let connection = connection();
+        let insert = |n: u128, status: Status, hour: u32| {
+            let order = Order {
+                id: crate::platform::id::Id::Uuid(uuid::Uuid::from_u128(n)),
+                status,
+                created_at: Utc.with_ymd_and_hms(2026, 5, 4, hour, 0, 0).unwrap(),
+                ..order()
+            };
+            upsert(&connection, &OrderRecord::new(&order, None, false)).unwrap();
+        };
+        insert(1, Status::Accepted, 15);
+        insert(2, Status::Filled, 11);
+        insert(3, Status::PartiallyFilled, 13);
+        insert(4, Status::Canceled, 12);
+        insert(5, Status::Rejected, 12);
+        insert(6, Status::Expired, 12);
+
+        let unfinished = select_unfinished(&connection).unwrap();
+
+        let ids: Vec<_> = unfinished.iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                uuid::Uuid::from_u128(3).to_string(),
+                uuid::Uuid::from_u128(1).to_string()
+            ]
+        );
     }
 
     #[test]

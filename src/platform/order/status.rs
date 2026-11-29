@@ -55,6 +55,16 @@ pub enum Status {
 
 lowercase_enum_display!(Status);
 
+impl Status {
+    /// Whether the order has reached an end state and will not change again.
+    pub fn is_final(&self) -> bool {
+        matches!(
+            self,
+            Status::Filled | Status::Canceled | Status::Expired | Status::Rejected
+        )
+    }
+}
+
 #[cfg(test)]
 mod test {
     use crate::platform::order::status::Status;
@@ -63,6 +73,17 @@ mod test {
     fn display() {
         let status_str = Status::New.to_string();
         assert_eq!(status_str, "new")
+    }
+
+    #[test]
+    fn is_final() {
+        assert!(Status::Filled.is_final());
+        assert!(Status::Canceled.is_final());
+        assert!(Status::Expired.is_final());
+        assert!(Status::Rejected.is_final());
+        assert!(!Status::New.is_final());
+        assert!(!Status::PartiallyFilled.is_final());
+        assert!(!Status::Accepted.is_final());
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::error::GreedError;
 use crate::platform;
 use crate::platform::FinancialPlatform;
 use crate::run::bar_recorder::BarRecorder;
+use crate::run::order_reconciler::OrderReconciler;
 use crate::run::order_recorder::OrderRecordingPlatform;
 use crate::strategy::factory::StrategyProviderFactory;
 use crate::strategy::provider::StrategyRunnerProvider;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod bar_recorder;
+mod order_reconciler;
 mod order_recorder;
 
 #[derive(Debug, Default, PartialEq)]
@@ -38,6 +40,7 @@ pub struct GreedRunner {
     config_assets: Vec<AssetSymbol>,
     platform: Arc<dyn FinancialPlatform>,
     bar_recorder: Option<BarRecorder>,
+    order_reconciler: Option<OrderReconciler>,
     db_path: PathBuf,
     record_history: bool,
     timing: Timing,
@@ -97,6 +100,9 @@ impl GreedRunner {
             )
         });
 
+        let order_reconciler =
+            record_history.then(|| OrderReconciler::new(platform.clone(), db_path.clone()));
+
         Ok(Self {
             run_interval: config.interval,
             config_strategy,
@@ -104,6 +110,7 @@ impl GreedRunner {
             config_assets,
             platform,
             bar_recorder,
+            order_reconciler,
             db_path,
             record_history,
             timing,
@@ -228,6 +235,9 @@ impl GreedRunner {
             return;
         }
         self.record_portfolio_status().await;
+        if let Some(reconciler) = &self.order_reconciler {
+            reconciler.reconcile().await;
+        }
         if let Some(recorder) = &self.bar_recorder {
             recorder.record(self.timing.clock.now()).await;
         }
