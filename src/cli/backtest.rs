@@ -30,8 +30,8 @@ pub struct BacktestArgs {
     /// `.json`, `.toml` or `.html` (a self-contained page you can open offline).
     #[arg(long, value_name = "PATH", value_parser = parse_trace_path)]
     pub trace: Option<PathBuf>,
-    /// Also show every simulated interval and the strategies' own logging. Progress is printed to
-    /// stderr; the final result goes to stdout.
+    /// Turn logging on and show every simulated interval. Without it nothing is logged. Progress is
+    /// printed to stderr; the final result goes to stdout.
     #[arg(short = 'v', long)]
     pub verbose: bool,
 }
