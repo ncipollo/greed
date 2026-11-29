@@ -35,8 +35,17 @@ WHEN (default: always)
   { always = true }
   { never = true }
   { below_median_percent = 5.0, median_period = "month" }
-        price is this percent below the median; median_period is
-        "day", "week" or "month" (default "month")
+        buy when the ask price is at least this percent below the median
+        price of a past window. median_period picks the window:
+          "day"    the previous trading day, minute bars
+          "week"   the last 7 days, hourly bars
+          "month"  the last 30 days, daily bars (default)
+        Every window ends yesterday, so today is never included. The median
+        is taken over each bar's (low + high) / 2. The rule does nothing,
+        and logs a warning, when a symbol has no quote or no bars.
+        "day" skips weekends only, so on the day after a market holiday its
+        window is empty and "day" buys will not fire.
+        CSV configs cannot set median_period; they always use "month".
   { gain_above_percent = 5.0 }      position gain exceeds this percent
   { all_off = [ {...}, {...} ] }
         combine other `when` conditions (the key is spelled `all_off`)
@@ -73,5 +82,21 @@ mod test {
         ));
         assert!(matches!(tactic.buy.do_config, DoConfig::Buy { .. }));
         assert!(matches!(tactic.sell.do_config, DoConfig::SellAll { .. }));
+    }
+
+    #[test]
+    fn explains_the_median_windows() {
+        let text = render();
+        for expected in [
+            "previous trading day",
+            "last 7 days",
+            "last 30 days",
+            "ask price",
+            "(low + high) / 2",
+            "day after a market holiday",
+            "CSV configs cannot set median_period",
+        ] {
+            assert!(text.contains(expected), "missing: {expected}");
+        }
     }
 }

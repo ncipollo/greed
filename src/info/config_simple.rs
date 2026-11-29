@@ -15,7 +15,9 @@ asset tactic.
 COLUMNS (header row required)
   asset   symbol to trade, e.g. VTI
   amount  percent of the total portfolio to buy
-  buy     buy when price is this percent below the monthly median (blank = never buy)
+  buy     buy when the ask price is this percent below the monthly median
+          (blank = never buy). CSV rows cannot choose another period; use a
+          TOML config for "day" or "week" (see `greed info tactic`)
   sell    sell everything once gains exceed this percent (blank = never sell)
   skip    true/yes/1 (case-insensitive) skips the row; anything else keeps it
 
@@ -44,5 +46,13 @@ mod test {
         // The skipped VEA row is dropped.
         assert_eq!(config.tactics.len(), 2);
         assert_eq!(config.interval, 5);
+    }
+
+    #[test]
+    fn says_buys_always_use_the_monthly_median() {
+        let text = render();
+        assert!(text.contains("monthly median"));
+        assert!(text.contains("TOML config"));
+        assert!(text.contains("greed info tactic"));
     }
 }
