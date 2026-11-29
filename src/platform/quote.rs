@@ -35,6 +35,17 @@ impl Quote {
         (spread / self.ask_price) * 100.0
     }
 
+    /// The midpoint of the bid and ask, or whichever side is valid when only one is. `None` when
+    /// neither side has a price.
+    pub fn mid_price(&self) -> Option<f64> {
+        match (self.valid_bid(), self.valid_ask()) {
+            (true, true) => Some((self.bid_price + self.ask_price) / 2.0),
+            (true, false) => Some(self.bid_price),
+            (false, true) => Some(self.ask_price),
+            (false, false) => None,
+        }
+    }
+
     pub fn valid_ask(&self) -> bool {
         self.ask_price > 0.0
     }
@@ -191,6 +202,37 @@ mod test {
             ..Default::default()
         };
         assert!(quote.valid_bid())
+    }
+
+    #[test]
+    fn mid_price_is_the_midpoint_of_bid_and_ask() {
+        let quote = Quote {
+            bid_price: 99.0,
+            ask_price: 101.0,
+            ..Default::default()
+        };
+
+        assert_eq!(quote.mid_price(), Some(100.0));
+    }
+
+    #[test]
+    fn mid_price_falls_back_to_the_valid_side() {
+        let only_bid = Quote {
+            bid_price: 99.0,
+            ..Default::default()
+        };
+        let only_ask = Quote {
+            ask_price: 101.0,
+            ..Default::default()
+        };
+
+        assert_eq!(only_bid.mid_price(), Some(99.0));
+        assert_eq!(only_ask.mid_price(), Some(101.0));
+    }
+
+    #[test]
+    fn mid_price_is_none_without_any_price() {
+        assert_eq!(Quote::default().mid_price(), None);
     }
 
     fn create_spread_quote() -> Quote {
