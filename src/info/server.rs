@@ -45,6 +45,10 @@ PARAMETERS (query string)
                     with fill price and slippage in bps once filled (positive = worse than the
                     quote seen at submission); same range params as /history/status plus
                     symbols=VTI,SPY (optional; interval is ignored). Not the broker view: /orders
+  /history/slippage mean and median slippage in bps of those recorded orders, overall and per
+                    symbol, with the order count behind each and how many orders were left
+                    out (no slippage calculated); same range params and symbols as
+                    /history/orders. Positive = worse than the quote seen at submission
   /init             config_type=greed|strategy|agent (required; no request body)
 
 RESPONSES
@@ -54,8 +58,12 @@ RESPONSES
   GET /orders        JSON array of recent orders
   GET /quote         {"quotes":[...]}
   GET /analyze       JSON array of per-symbol bar analysis
-  GET /history/*     JSON array of records (or rollups when interval is set);
+  GET /history/status|prices|orders
+                     JSON array of records (or rollups when interval is set);
                      [] when no history database exists yet
+  GET /history/slippage  one JSON object {"overall":{"orders":N,"mean_bps":..,"median_bps":..},
+                     "by_symbol":[{"symbol":..,"orders":..,...}],"excluded_orders":N};
+                     "overall" is null and "by_symbol" empty when there is nothing to report
   POST /init         {"filename":"greed.toml","content":"..."}; never writes to disk
   GET /routes        {"routes":[{"method":"GET","path":"/ping","description":"..."}]}
 

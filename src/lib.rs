@@ -8,6 +8,7 @@ use crate::platform::args::PlatformArgs;
 use crate::platform::quote::Quote;
 use crate::platform::FinancialPlatform;
 use crate::run::{GreedRunner, GreedRunnerArgs};
+use crate::slippage_report::{SlippageReport, SlippageStats};
 use chrono::{DateTime, Utc};
 use comfy_table::Table;
 use std::net::SocketAddr;
@@ -42,6 +43,7 @@ pub mod progress;
 mod rate_limiter;
 pub mod run;
 pub mod server;
+mod slippage_report;
 mod statistics;
 mod strategy;
 mod tactic;
@@ -325,6 +327,58 @@ pub async fn fetch_order_history(
         }
     }
     Ok(())
+}
+
+/// Prints the mean and median slippage, in basis points, of the orders greed recorded, overall and
+/// per symbol, filtered by time range and optionally by symbol. A missing database reads as no
+/// orders.
+pub async fn fetch_slippage_history(
+    symbols: &[AssetSymbol],
+    range: Range<DateTime<Utc>>,
+    format: OutputFormat,
+    db_path: Option<PathBuf>,
+) -> Result<(), GreedError> {
+    let path = db::path_for_override(db_path.as_deref());
+    let records: Vec<_> = match db::open_read_only_with_retry(&path).await? {
+        Some(connection) => db::orders::select_in_range(&connection, range)?
+            .into_iter()
+            .filter(|r| matches_symbol_filter(symbols, &AssetSymbol::from(r.symbol.as_str())))
+            .collect(),
+        None => Vec::new(),
+    };
+    let report = SlippageReport::from_records(&records);
+    match format {
+        OutputFormat::Text => print_slippage_report(&report),
+        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+    }
+    Ok(())
+}
+
+fn print_slippage_report(report: &SlippageReport) {
+    println!("slippage in basis points; positive = fill was worse than the quote at submission");
+    let mut table = Table::new();
+    table.set_header(["Symbol", "Orders", "Mean (bps)", "Median (bps)"]);
+    let stats_row = |symbol: &str, stats: &SlippageStats| {
+        [
+            symbol.to_string(),
+            stats.orders.to_string(),
+            format!("{:.2}", stats.mean_bps),
+            format!("{:.2}", stats.median_bps),
+        ]
+    };
+    if let Some(overall) = &report.overall {
+        table.add_row(stats_row("All", overall));
+    }
+    for entry in &report.by_symbol {
+        table.add_row(stats_row(&entry.symbol, &entry.stats));
+    }
+    println!("{table}");
+    if report.excluded_orders > 0 {
+        println!(
+            "{} orders left out: no slippage calculated (not filled, still open, or no reference price)",
+            report.excluded_orders
+        );
+    }
 }
 
 fn matches_symbol_filter(symbols: &[AssetSymbol], symbol: &AssetSymbol) -> bool {

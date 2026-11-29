@@ -13,7 +13,7 @@ COMMANDS
   greed orders                               recent orders
   greed quote <SYMBOLS...>                   latest quotes
   greed analyze <SYMBOLS...>                 bar analysis for symbols
-  greed history status|prices|orders          query recorded history (DuckDB)
+  greed history status|prices|orders|slippage query recorded history (DuckDB)
   greed backfill <SYMBOLS...|--config PATH>  fetch historical minute bars into DuckDB
                                              (see `greed info backfill`)
   greed backtest <CONFIG>                    replay a config against stored minute bars and print
