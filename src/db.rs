@@ -1,5 +1,6 @@
 pub mod backfill_coverage;
 pub mod migrations;
+pub mod orders;
 pub mod portfolio_status;
 mod retry;
 pub mod stock_bars;
