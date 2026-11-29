@@ -441,6 +441,12 @@ impl FinancialPlatform for BacktestPlatform {
                     symbol: symbol.clone(),
                     unrealized_gain_total: price
                         .map(|p| (p - holding.average_cost) * holding.quantity),
+                    // A percent (10.0 is 10%), like the Alpaca converter; `when_gain_above` compares
+                    // against it and treats a missing value as "no gain".
+                    unrealized_gain_total_percent: price.and_then(|p| {
+                        (holding.average_cost > 0.0)
+                            .then(|| (p - holding.average_cost) / holding.average_cost * 100.0)
+                    }),
                     ..Default::default()
                 }
             })
@@ -668,6 +674,9 @@ mod test {
         assert_eq!(account.equity, 790.0 + 240.0);
         let position = &platform.positions().await.unwrap()[0];
         assert_eq!(position.unrealized_gain_total, Some(30.0));
+        // Bought at the $105 open, now $120: 15 on 105 is a 14.29% gain, a percent not a fraction.
+        let percent = position.unrealized_gain_total_percent.unwrap();
+        assert!((percent - 15.0 / 105.0 * 100.0).abs() < 1e-9, "{percent}");
     }
 
     #[tokio::test]
