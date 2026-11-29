@@ -12,8 +12,8 @@ use greed::platform::args::PlatformArgs;
 use greed::progress::Progress;
 use greed::template;
 use greed::{
-    analyze_stocks, fetch_portfolio_status_history, fetch_price_history, fetch_quote,
-    fetch_recent_orders, fetch_status, greed_loop, greed_server_loop,
+    analyze_stocks, fetch_order_history, fetch_portfolio_status_history, fetch_price_history,
+    fetch_quote, fetch_recent_orders, fetch_status, greed_loop, greed_server_loop,
 };
 
 use crate::cli::history::HistoryCommand;
@@ -64,6 +64,20 @@ async fn async_main(log_config: Config) {
                 )
                 .await
                 .expect("quote history fetch failed");
+            }
+            HistoryCommand::Orders(orders_args) => {
+                let history_range = HistoryRange::from(&orders_args.history_range);
+                let range = history_range
+                    .resolve(Utc::now())
+                    .expect("failed to resolve history range");
+                fetch_order_history(
+                    &orders_args.symbols,
+                    range,
+                    orders_args.output_format.format,
+                    orders_args.db_path,
+                )
+                .await
+                .expect("order history fetch failed");
             }
         },
         Command::Backfill(args) => {
