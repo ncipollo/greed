@@ -11,8 +11,8 @@ pub struct WhenFactory;
 impl WhenFactory {
     pub fn create_rule(config: WhenConfig) -> Box<dyn WhenRule> {
         match config {
-            WhenConfig::AllOf { all_off } => {
-                let rules = all_off.into_iter().map(Self::create_rule).collect();
+            WhenConfig::AllOf { all_of } => {
+                let rules = all_of.into_iter().map(Self::create_rule).collect();
                 WhenAllOfRule::boxed(rules)
             }
             WhenConfig::Always { .. } => WhenAlwaysRule::boxed(),
