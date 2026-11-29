@@ -9,6 +9,7 @@ use crate::error::GreedError;
 use crate::platform;
 use crate::platform::FinancialPlatform;
 use crate::run::bar_recorder::BarRecorder;
+use crate::run::order_recorder::OrderRecordingPlatform;
 use crate::strategy::factory::StrategyProviderFactory;
 use crate::strategy::provider::StrategyRunnerProvider;
 use crate::strategy::runner::{StrategyRunner, TacticStrategyRunner};
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod bar_recorder;
+mod order_recorder;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct GreedRunnerArgs {
@@ -138,7 +140,19 @@ impl GreedRunner {
         let record_history = args.record_history;
         let config = GreedRunner::read_config(&args).await?;
         let platform_type = config.platform.clone();
+        let is_simulated = args.is_simulated;
         let platform = platform::for_type(&platform_type, args.into())?;
+        // Runs that record history also record every order placed, whether it comes from a tactic
+        // or an agent tool, since they all go through this platform.
+        let platform: Arc<dyn FinancialPlatform> = if record_history {
+            Arc::new(OrderRecordingPlatform::new(
+                platform,
+                db_path.clone(),
+                is_simulated,
+            ))
+        } else {
+            platform
+        };
         let runner = Self::new(
             config,
             config_path,

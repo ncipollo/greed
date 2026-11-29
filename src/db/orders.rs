@@ -1,6 +1,3 @@
-// Nothing calls these yet; the order-recording change that follows wires them in and removes this.
-#![allow(dead_code)]
-
 use crate::date::NaiveDateTimeConvert;
 use crate::error::GreedError;
 use crate::platform::order::amount::Amount;
@@ -116,6 +113,8 @@ pub fn upsert(connection: &Connection, record: &OrderRecord) -> Result<(), Greed
     Ok(())
 }
 
+// Only tests read orders back for now; the slippage and history changes that follow use it.
+#[allow(dead_code)]
 pub fn find(connection: &Connection, id: &str) -> Result<Option<OrderRecord>, GreedError> {
     let record = connection
         .query_row(
