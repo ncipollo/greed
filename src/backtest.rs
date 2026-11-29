@@ -74,8 +74,10 @@ pub struct BacktestOptions {
     pub config_path: PathBuf,
     pub time_range: TimeRangeSpec,
     pub starting_cash: f64,
-    /// Overrides the DuckDB path    /// Fee and slippage applied to every simulated fill.
+    /// Fee and slippage applied to every simulated fill.
     pub costs: TradingCosts,
+    /// Fetch missing bars with the paper account's credentials instead of the live account's.
+    pub is_simulated: bool,
     /// Overrides the DuckDB path; defaults next to the config like `run` and `backfill`.
     pub db_path: Option<PathBuf>,
     /// Where to write a trace of every simulated trade (`.json`, `.toml` or `.html`).
@@ -158,17 +160,35 @@ impl Display for BacktestResult {
 }
 
 /// Runs `greed backtest`: validates the config, makes sure the stored data covers the range
-/// (backfilling from the live platform if not), then simulates.
+/// (backfilling from the platform if not: the live account, or the paper account when
+/// `is_simulated` is set), then simulates.
 pub async fn run(
     options: BacktestOptions,
     progress: &Progress,
 ) -> Result<BacktestResult, GreedError> {
-    let prepared = prepare(options, Utc::now(), live_platform, progress).await?;
+    let is_simulated = options.is_simulated;
+    let prepared = prepare(
+        options,
+        Utc::now(),
+        move |config| backfill_platform(config, is_simulated),
+        progress,
+    )
+    .await?;
     simulate(prepared, progress).await
 }
 
-fn live_platform(config: &Config) -> Result<Arc<dyn FinancialPlatform>, GreedError> {
-    crate::platform::for_type(&config.platform, PlatformArgs::default())
+fn backfill_platform(
+    config: &Config,
+    is_simulated: bool,
+) -> Result<Arc<dyn FinancialPlatform>, GreedError> {
+    crate::platform::for_type(&config.platform, platform_args(is_simulated))
+}
+
+fn platform_args(is_simulated: bool) -> PlatformArgs {
+    PlatformArgs {
+        is_simulated,
+        ..PlatformArgs::default()
+    }
 }
 
 /// Everything before the simulation: validation, the up-front backfill (the only phase that may
@@ -289,9 +309,17 @@ mod test {
             },
             starting_cash: DEFAULT_STARTING_CASH,
             costs: TradingCosts::default(),
+            is_simulated: false,
             db_path,
             trace: None,
         }
+    }
+
+    #[test]
+    fn the_backfill_uses_the_live_account_unless_simulated() {
+        assert!(!platform_args(false).is_simulated);
+        assert!(platform_args(true).is_simulated);
+        assert_eq!(platform_args(true).requests_per_minute, None);
     }
 
     fn now() -> DateTime<Utc> {
@@ -512,6 +540,7 @@ do = { sell_all = true }
             },
             starting_cash: DEFAULT_STARTING_CASH,
             costs: TradingCosts::default(),
+            is_simulated: false,
             db_path: Some(db_path),
             trace: None,
         }
@@ -689,6 +718,7 @@ do = { sell_all = true }
                 },
                 starting_cash: DEFAULT_STARTING_CASH,
                 costs: TradingCosts::default(),
+                is_simulated: false,
                 db_path: Some(db_path.clone()),
                 trace: None,
             },
