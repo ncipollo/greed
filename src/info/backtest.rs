@@ -33,8 +33,9 @@ OPTIONS
   --slippage-bps BPS       move every fill price against you by this many basis
                            points: up for buys, down for sells; 100 bps = 1%
                            (default 0)
-  -v, --verbose            also show every simulated interval and the
-                           strategies' own per-tick logging
+  -v, --verbose            turn logging on (it is off by default) and show every
+                           simulated interval and the strategies' own per-tick
+                           logging
 
 HOW IT RUNS
   1. Preflight: the stored bars are checked against the range. Anything missing
@@ -63,7 +64,8 @@ OUTPUT
   STDERR. The result goes to STDOUT, so `greed backtest cfg.toml > result.txt`
   captures only the result: the range, starting cash, trade count, the
   assumptions used (fill rule, fee, slippage), any unfilled orders, the return
-  and the final value. Without -v the strategies' per-tick logging is hidden.
+  and the final value. Without -v no logs are printed at all, warnings
+  included; a run that fails still prints its error.
 
 TRACE
   --trace records every trade and rejected order (time, strategy, tactic,

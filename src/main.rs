@@ -75,14 +75,7 @@ async fn async_main(log_config: Config) {
             println!("{report}");
         }
         Command::Backtest(args) => {
-            // Without --verbose, hide the per-tick strategy logging: a year of simulation would
-            // print hundreds of thousands of lines. Warnings and errors still show.
-            let level = if args.verbose {
-                LevelFilter::Info
-            } else {
-                LevelFilter::Warn
-            };
-            setup_logging(log_config, level);
+            setup_logging(log_config, backtest_log_level(args.verbose));
             let progress = Progress::new(Arc::new(StderrReporter), args.verbose);
             let result = backtest::run(args.into(), &progress)
                 .await
@@ -183,4 +176,27 @@ fn setup_logging(config: Config, level: LevelFilter) {
         ColorChoice::Auto,
     )])
     .expect("Failed to initialize logger")
+}
+
+/// A year of simulation would print hundreds of thousands of log lines, so `backtest` logs
+/// nothing unless `--verbose` is given. Progress and the result are not log output, and a failed
+/// run still reports its error through the `expect` in `main`.
+fn backtest_log_level(verbose: bool) -> LevelFilter {
+    if verbose {
+        LevelFilter::Info
+    } else {
+        LevelFilter::Off
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::backtest_log_level;
+    use log::LevelFilter;
+
+    #[test]
+    fn backtest_logs_nothing_unless_verbose() {
+        assert_eq!(backtest_log_level(false), LevelFilter::Off);
+        assert_eq!(backtest_log_level(true), LevelFilter::Info);
+    }
 }
