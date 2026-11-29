@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 #[serde(untagged)]
 pub enum WhenConfig {
     AllOf {
-        all_off: Vec<WhenConfig>,
+        /// `all_off` is the original, misspelled key; configs that still use it keep working.
+        #[serde(alias = "all_off")]
+        all_of: Vec<WhenConfig>,
     },
     Always {
         always: bool,
@@ -33,8 +35,8 @@ impl Default for WhenConfig {
 impl QuoteFetcherConfig for WhenConfig {
     fn should_fetch_quotes(&self) -> bool {
         match self {
-            WhenConfig::AllOf { all_off } => {
-                all_off.iter().any(|config| config.should_fetch_quotes())
+            WhenConfig::AllOf { all_of } => {
+                all_of.iter().any(|config| config.should_fetch_quotes())
             }
             WhenConfig::Always { .. } => false,
             WhenConfig::BelowMedian { .. } => true,
@@ -56,7 +58,7 @@ mod tests {
     #[test]
     fn should_fetch_quotes_all_of() {
         let all_of = WhenConfig::AllOf {
-            all_off: vec![
+            all_of: vec![
                 WhenConfig::Always { always: true },
                 WhenConfig::BelowMedian {
                     below_median_percent: 10.0,
@@ -70,7 +72,7 @@ mod tests {
     #[test]
     fn should_fetch_quotes_all_of_without_quotes() {
         let all_of = WhenConfig::AllOf {
-            all_off: vec![
+            all_of: vec![
                 WhenConfig::Always { always: true },
                 WhenConfig::GainAbove {
                     gain_above_percent: 10.0,
@@ -79,6 +81,52 @@ mod tests {
             ],
         };
         assert!(!all_of.should_fetch_quotes());
+    }
+
+    #[derive(Debug, Deserialize, Serialize)]
+    struct Wrapper {
+        when: WhenConfig,
+    }
+
+    fn all_of_example() -> WhenConfig {
+        WhenConfig::AllOf {
+            all_of: vec![
+                WhenConfig::Always { always: true },
+                WhenConfig::GainAbove {
+                    gain_above_percent: 5.0,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn parses_all_of() {
+        let toml = "when = { all_of = [ { always = true }, { gain_above_percent = 5.0 } ] }";
+        let parsed: Wrapper = toml::from_str(toml).expect("all_of should parse");
+        assert_eq!(all_of_example(), parsed.when);
+    }
+
+    #[test]
+    fn parses_the_old_all_off_spelling_as_all_of() {
+        let toml = "when = { all_off = [ { always = true }, { gain_above_percent = 5.0 } ] }";
+        let parsed: Wrapper = toml::from_str(toml).expect("all_off should still parse");
+        assert_eq!(all_of_example(), parsed.when);
+    }
+
+    #[test]
+    fn serializes_as_all_of() {
+        let wrapper = Wrapper {
+            when: all_of_example(),
+        };
+        let toml = toml::to_string(&wrapper).expect("should serialize");
+        assert!(toml.contains("all_of"));
+        assert!(!toml.contains("all_off"));
+    }
+
+    #[test]
+    fn rejects_both_spellings_in_one_table() {
+        let toml = "when = { all_of = [ { always = true } ], all_off = [ { never = true } ] }";
+        assert!(toml::from_str::<Wrapper>(toml).is_err());
     }
 
     #[test]

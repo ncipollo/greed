@@ -38,16 +38,19 @@ WHEN (default: always)
         price is this percent below the median; median_period is
         "day", "week" or "month" (default "month")
   { gain_above_percent = 5.0 }      position gain exceeds this percent
-  { all_off = [ {...}, {...} ] }
-        combine other `when` conditions (the key is spelled `all_off`)
+  { all_of = [ {...}, {...} ] }
+        combine other `when` conditions; all of them must hold
+        (the older spelling `all_off` is still accepted)
 
 DO (default: nothing)
   { buy_percent = 10.0 }            buy this percent of the portfolio
   { sell_all = true }               sell the whole position
   { nothing = true }
 
-Unknown or mistyped keys silently fall back to the default variant, so
-double-check spelling.
+A `for`, `when` or `do` table that matches none of the forms above is a parse
+error. Unknown keys elsewhere (such as a mistyped `whn` next to `for` and `do`,
+or an extra key inside a table that does match) are ignored and the default
+is used, so double-check spelling.
 
 EXAMPLE
 "#;
