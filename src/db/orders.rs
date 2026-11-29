@@ -1,0 +1,274 @@
+// Nothing calls these yet; the order-recording change that follows wires them in and removes this.
+#![allow(dead_code)]
+
+use crate::date::NaiveDateTimeConvert;
+use crate::error::GreedError;
+use crate::platform::order::amount::Amount;
+use crate::platform::order::Order;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use duckdb::{params, Connection, OptionalExt};
+use serde::Serialize;
+
+/// An order as stored in the `orders` table. Enum-like fields are stored as the same snake_case
+/// strings the HTTP API serializes, so records read back the way they were reported.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OrderRecord {
+    pub id: String,
+    pub symbol: String,
+    pub asset_class: String,
+    pub side: String,
+    pub order_type: String,
+    pub time_in_force: String,
+    pub status: String,
+    pub quantity: Option<f64>,
+    pub notional: Option<f64>,
+    pub filled_quantity: f64,
+    pub limit_price: Option<f64>,
+    pub stop_price: Option<f64>,
+    pub created_at: DateTime<Utc>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub filled_at: Option<DateTime<Utc>>,
+    /// The market price greed observed when it submitted the order.
+    pub reference_price: Option<f64>,
+    pub average_fill_price: Option<f64>,
+    /// Slippage in basis points versus `reference_price`; positive means a worse fill.
+    pub slippage_bps: Option<f64>,
+    pub is_simulated: bool,
+}
+
+impl OrderRecord {
+    pub fn new(order: &Order, reference_price: Option<f64>, is_simulated: bool) -> Self {
+        let (quantity, notional) = match order.amount {
+            Amount::Quantity(value) => (Some(value), None),
+            Amount::Notional(value) => (None, Some(value)),
+        };
+        Self {
+            id: serialized_name(&order.id),
+            symbol: order.symbol.to_string(),
+            asset_class: serialized_name(&order.asset_class),
+            side: serialized_name(&order.side),
+            order_type: serialized_name(&order.order_type),
+            time_in_force: serialized_name(&order.time_in_force),
+            status: serialized_name(&order.status),
+            quantity,
+            notional,
+            filled_quantity: order.filled_quantity.to_f64().unwrap_or(0.0),
+            limit_price: order.limit_price.as_ref().and_then(|p| p.to_f64()),
+            stop_price: order.stop_price.as_ref().and_then(|p| p.to_f64()),
+            created_at: order.created_at,
+            submitted_at: order.submitted_at,
+            filled_at: order.filled_at,
+            reference_price,
+            average_fill_price: order.average_fill_price.as_ref().and_then(|p| p.to_f64()),
+            slippage_bps: None,
+            is_simulated,
+        }
+    }
+}
+
+fn serialized_name<T: Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|json| json.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// Inserts the order, or refreshes the fields that change as it progresses (status, fills,
+/// slippage). Fields captured at placement, such as `reference_price`, are kept as first
+/// written, and a null `slippage_bps` never erases one already calculated.
+pub fn upsert(connection: &Connection, record: &OrderRecord) -> Result<(), GreedError> {
+    connection.execute(
+        "INSERT INTO orders (
+            id, symbol, asset_class, side, order_type, time_in_force, status,
+            quantity, notional, filled_quantity, limit_price, stop_price,
+            created_at, submitted_at, filled_at,
+            reference_price, average_fill_price, slippage_bps, is_simulated
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+        ON CONFLICT (id) DO UPDATE SET
+            status = excluded.status,
+            filled_quantity = excluded.filled_quantity,
+            submitted_at = excluded.submitted_at,
+            filled_at = excluded.filled_at,
+            average_fill_price = excluded.average_fill_price,
+            slippage_bps = COALESCE(excluded.slippage_bps, orders.slippage_bps)",
+        params![
+            record.id,
+            record.symbol,
+            record.asset_class,
+            record.side,
+            record.order_type,
+            record.time_in_force,
+            record.status,
+            record.quantity,
+            record.notional,
+            record.filled_quantity,
+            record.limit_price,
+            record.stop_price,
+            record.created_at.naive_utc(),
+            record.submitted_at.map(|t| t.naive_utc()),
+            record.filled_at.map(|t| t.naive_utc()),
+            record.reference_price,
+            record.average_fill_price,
+            record.slippage_bps,
+            record.is_simulated,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn find(connection: &Connection, id: &str) -> Result<Option<OrderRecord>, GreedError> {
+    let record = connection
+        .query_row(
+            "SELECT id, symbol, asset_class, side, order_type, time_in_force, status,
+                    quantity, notional, filled_quantity, limit_price, stop_price,
+                    created_at, submitted_at, filled_at,
+                    reference_price, average_fill_price, slippage_bps, is_simulated
+             FROM orders WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(OrderRecord {
+                    id: row.get(0)?,
+                    symbol: row.get(1)?,
+                    asset_class: row.get(2)?,
+                    side: row.get(3)?,
+                    order_type: row.get(4)?,
+                    time_in_force: row.get(5)?,
+                    status: row.get(6)?,
+                    quantity: row.get(7)?,
+                    notional: row.get(8)?,
+                    filled_quantity: row.get(9)?,
+                    limit_price: row.get(10)?,
+                    stop_price: row.get(11)?,
+                    created_at: row.get::<_, NaiveDateTime>(12)?.to_utc(),
+                    submitted_at: row.get::<_, Option<NaiveDateTime>>(13)?.map(|t| t.to_utc()),
+                    filled_at: row.get::<_, Option<NaiveDateTime>>(14)?.map(|t| t.to_utc()),
+                    reference_price: row.get(15)?,
+                    average_fill_price: row.get(16)?,
+                    slippage_bps: row.get(17)?,
+                    is_simulated: row.get(18)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(record)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::asset::AssetSymbol;
+    use crate::db::migrations::apply;
+    use crate::platform::order::side::OrderSide;
+    use crate::platform::order::status::Status;
+    use chrono::TimeZone;
+    use num_decimal::Num;
+
+    fn connection() -> Connection {
+        let connection = Connection::open_in_memory().expect("in-memory connection");
+        apply(&connection).expect("apply should succeed");
+        connection
+    }
+
+    fn order() -> Order {
+        Order {
+            symbol: AssetSymbol::new("VTI"),
+            side: OrderSide::Sell,
+            amount: Amount::Quantity(2.0),
+            status: Status::New,
+            created_at: Utc.with_ymd_and_hms(2026, 5, 4, 14, 30, 0).unwrap(),
+            submitted_at: Some(Utc.with_ymd_and_hms(2026, 5, 4, 14, 30, 1).unwrap()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn new_maps_quantity_orders() {
+        let record = OrderRecord::new(&order(), Some(100.0), true);
+
+        assert_eq!(record.symbol, "VTI");
+        assert_eq!(record.side, "sell");
+        assert_eq!(record.order_type, "market");
+        assert_eq!(record.time_in_force, "day");
+        assert_eq!(record.status, "new");
+        assert_eq!(record.asset_class, "unknown");
+        assert_eq!(record.quantity, Some(2.0));
+        assert_eq!(record.notional, None);
+        assert_eq!(record.reference_price, Some(100.0));
+        assert_eq!(record.slippage_bps, None);
+        assert!(record.is_simulated);
+    }
+
+    #[test]
+    fn new_maps_notional_orders() {
+        let order = Order {
+            amount: Amount::Notional(50.0),
+            ..order()
+        };
+
+        let record = OrderRecord::new(&order, None, false);
+
+        assert_eq!(record.quantity, None);
+        assert_eq!(record.notional, Some(50.0));
+        assert_eq!(record.reference_price, None);
+        assert!(!record.is_simulated);
+    }
+
+    #[test]
+    fn upsert_then_find_round_trips() {
+        let connection = connection();
+        let mut record = OrderRecord::new(&order(), Some(100.0), false);
+        record.limit_price = Some(99.5);
+
+        upsert(&connection, &record).expect("upsert should succeed");
+        let found = find(&connection, &record.id).expect("find should succeed");
+
+        assert_eq!(found, Some(record));
+    }
+
+    #[test]
+    fn find_returns_none_for_unknown_id() {
+        let connection = connection();
+
+        let found = find(&connection, "missing").expect("find should succeed");
+
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn upsert_updates_progress_but_keeps_reference_price() {
+        let connection = connection();
+        let placed = OrderRecord::new(&order(), Some(100.0), false);
+        upsert(&connection, &placed).expect("first upsert");
+        let filled_order = Order {
+            status: Status::Filled,
+            filled_quantity: Num::from(2),
+            average_fill_price: Some(Num::from(101)),
+            filled_at: Some(Utc.with_ymd_and_hms(2026, 5, 4, 14, 30, 5).unwrap()),
+            ..order()
+        };
+        let filled = OrderRecord::new(&filled_order, None, false);
+
+        upsert(&connection, &filled).expect("second upsert");
+        let found = find(&connection, &placed.id).unwrap().unwrap();
+
+        assert_eq!(found.status, "filled");
+        assert_eq!(found.filled_quantity, 2.0);
+        assert_eq!(found.average_fill_price, Some(101.0));
+        assert_eq!(found.filled_at, filled_order.filled_at);
+        assert_eq!(found.reference_price, Some(100.0));
+    }
+
+    #[test]
+    fn upsert_keeps_existing_slippage_when_new_value_is_null() {
+        let connection = connection();
+        let mut with_slippage = OrderRecord::new(&order(), Some(100.0), false);
+        with_slippage.slippage_bps = Some(12.5);
+        upsert(&connection, &with_slippage).expect("first upsert");
+        let without = OrderRecord::new(&order(), None, false);
+
+        upsert(&connection, &without).expect("second upsert");
+        let found = find(&connection, &without.id).unwrap().unwrap();
+
+        assert_eq!(found.slippage_bps, Some(12.5));
+    }
+}
