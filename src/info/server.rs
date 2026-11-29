@@ -41,6 +41,10 @@ PARAMETERS (query string)
                     params as /history/status, plus symbols=VTI,SPY (optional;
                     omitted = all recorded symbols; case-insensitive). With
                     interval=, bars roll up to one OHLCV bar per symbol per interval
+  /history/orders   orders greed recorded when it placed them (needs `greed run --record-history`),
+                    with fill price and slippage in bps once filled (positive = worse than the
+                    quote seen at submission); same range params as /history/status plus
+                    symbols=VTI,SPY (optional; interval is ignored). Not the broker view: /orders
   /init             config_type=greed|strategy|agent (required; no request body)
 
 RESPONSES

@@ -5,6 +5,7 @@ use crate::platform::order::Order;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use duckdb::{params, Connection, OptionalExt};
 use serde::Serialize;
+use std::ops::Range;
 
 /// An order as stored in the `orders` table. Enum-like fields are stored as the same snake_case
 /// strings the HTTP API serializes, so records read back the way they were reported.
@@ -60,6 +61,35 @@ impl OrderRecord {
             slippage_bps: None,
             is_simulated,
         }
+    }
+
+    /// The cells for one row of the `greed history orders` table, in column order. Prices and
+    /// slippage show `-` when they are not known, e.g. before an order fills.
+    pub fn table_row(&self) -> [String; 10] {
+        let amount = match (self.quantity, self.notional) {
+            (Some(quantity), _) => format!("{quantity:.2} units"),
+            (None, Some(notional)) => format!("${notional:.2}"),
+            (None, None) => "-".to_string(),
+        };
+        let submitted = self
+            .submitted_at
+            .unwrap_or(self.created_at)
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        let price = |value: Option<f64>| value.map_or("-".to_string(), |v| format!("{v:.2}"));
+        [
+            submitted,
+            self.symbol.clone(),
+            self.side.clone(),
+            self.order_type.clone(),
+            amount,
+            self.status.clone(),
+            format!("{:.2}", self.filled_quantity),
+            price(self.reference_price),
+            price(self.average_fill_price),
+            price(self.slippage_bps),
+        ]
     }
 }
 
@@ -142,7 +172,7 @@ fn from_row(row: &duckdb::Row<'_>) -> duckdb::Result<OrderRecord> {
     })
 }
 
-// Only tests read a single order back for now; the history change that follows uses the table too.
+// Only tests look up a single order for now.
 #[allow(dead_code)]
 pub fn find(connection: &Connection, id: &str) -> Result<Option<OrderRecord>, GreedError> {
     let record = connection
@@ -165,6 +195,26 @@ pub fn select_unfinished(connection: &Connection) -> Result<Vec<OrderRecord>, Gr
     ))?;
     let records = statement
         .query_map([], from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(records)
+}
+
+/// Orders submitted within `range` (falling back to when they were created for any with no
+/// submission time), oldest first.
+pub fn select_in_range(
+    connection: &Connection,
+    range: Range<DateTime<Utc>>,
+) -> Result<Vec<OrderRecord>, GreedError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {COLUMNS} FROM orders
+         WHERE COALESCE(submitted_at, created_at) >= ?1 AND COALESCE(submitted_at, created_at) <= ?2
+         ORDER BY COALESCE(submitted_at, created_at) ASC, created_at ASC"
+    ))?;
+    let records = statement
+        .query_map(
+            params![range.start.naive_utc(), range.end.naive_utc()],
+            from_row,
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(records)
 }
@@ -212,6 +262,40 @@ mod test {
         assert_eq!(record.reference_price, Some(100.0));
         assert_eq!(record.slippage_bps, None);
         assert!(record.is_simulated);
+    }
+
+    #[test]
+    fn table_row_shows_dashes_for_unknown_values() {
+        let record = OrderRecord::new(&order(), None, false);
+
+        let row = record.table_row();
+
+        assert_eq!(row[1], "VTI");
+        assert_eq!(row[2], "sell");
+        assert_eq!(row[3], "market");
+        assert_eq!(row[4], "2.00 units");
+        assert_eq!(row[5], "new");
+        assert_eq!(row[6], "0.00");
+        assert_eq!(&row[7..], ["-", "-", "-"]);
+    }
+
+    #[test]
+    fn table_row_shows_notional_amounts_and_fill_details() {
+        let mut record = OrderRecord::new(
+            &Order {
+                amount: Amount::Notional(50.0),
+                ..order()
+            },
+            Some(100.0),
+            false,
+        );
+        record.average_fill_price = Some(100.1);
+        record.slippage_bps = Some(10.0);
+
+        let row = record.table_row();
+
+        assert_eq!(row[4], "$50.00");
+        assert_eq!(&row[7..], ["100.00", "100.10", "10.00"]);
     }
 
     #[test]
@@ -272,6 +356,51 @@ mod test {
         assert_eq!(found.average_fill_price, Some(101.0));
         assert_eq!(found.filled_at, filled_order.filled_at);
         assert_eq!(found.reference_price, Some(100.0));
+    }
+
+    #[test]
+    fn select_in_range_returns_orders_submitted_in_range_oldest_first() {
+        let connection = connection();
+        let insert = |n: u128, hour: u32| {
+            let order = Order {
+                id: crate::platform::id::Id::Uuid(uuid::Uuid::from_u128(n)),
+                submitted_at: Some(Utc.with_ymd_and_hms(2026, 5, 4, hour, 0, 0).unwrap()),
+                ..order()
+            };
+            upsert(&connection, &OrderRecord::new(&order, None, false)).unwrap();
+        };
+        insert(1, 15);
+        insert(2, 10);
+        insert(3, 12);
+        let range = Utc.with_ymd_and_hms(2026, 5, 4, 11, 0, 0).unwrap()
+            ..Utc.with_ymd_and_hms(2026, 5, 4, 16, 0, 0).unwrap();
+
+        let records = select_in_range(&connection, range).unwrap();
+
+        let ids: Vec<_> = records.iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                uuid::Uuid::from_u128(3).to_string(),
+                uuid::Uuid::from_u128(1).to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn select_in_range_falls_back_to_created_at_without_a_submission_time() {
+        let connection = connection();
+        let unsubmitted = Order {
+            submitted_at: None,
+            ..order()
+        };
+        upsert(&connection, &OrderRecord::new(&unsubmitted, None, false)).unwrap();
+        let range = Utc.with_ymd_and_hms(2026, 5, 4, 14, 0, 0).unwrap()
+            ..Utc.with_ymd_and_hms(2026, 5, 4, 15, 0, 0).unwrap();
+
+        let records = select_in_range(&connection, range).unwrap();
+
+        assert_eq!(records.len(), 1);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use crate::server::handlers::{
-    analyze_handler, init_handler, orders_handler, ping_handler, prices_history_handler,
-    quote_handler, routes_handler, server_info_handler, status_handler, status_history_handler,
+    analyze_handler, init_handler, orders_handler, orders_history_handler, ping_handler,
+    prices_history_handler, quote_handler, routes_handler, server_info_handler, status_handler,
+    status_history_handler,
 };
 use crate::server::state::AppState;
 use axum::routing::{get, post, MethodRouter};
@@ -29,6 +30,7 @@ pub enum ServerRoute {
     Analyze,
     StatusHistory,
     PricesHistory,
+    OrdersHistory,
     Init,
     Routes,
 }
@@ -44,6 +46,7 @@ impl ServerRoute {
             ServerRoute::Analyze,
             ServerRoute::StatusHistory,
             ServerRoute::PricesHistory,
+            ServerRoute::OrdersHistory,
             ServerRoute::Init,
             ServerRoute::Routes,
         ]
@@ -59,6 +62,7 @@ impl ServerRoute {
             ServerRoute::Analyze => "/analyze",
             ServerRoute::StatusHistory => "/history/status",
             ServerRoute::PricesHistory => "/history/prices",
+            ServerRoute::OrdersHistory => "/history/orders",
             ServerRoute::Init => "/init",
             ServerRoute::Routes => "/routes",
         }
@@ -87,6 +91,9 @@ impl ServerRoute {
             ServerRoute::PricesHistory => {
                 "Stock price history (minute bars, OHLCV); supports the same range params plus optional symbols."
             }
+            ServerRoute::OrdersHistory => {
+                "Orders greed recorded (with fills and slippage); supports the same range params plus optional symbols."
+            }
             ServerRoute::Init => {
                 "Config template generation; returns { filename, content } and never writes to disk."
             }
@@ -104,6 +111,7 @@ impl ServerRoute {
             ServerRoute::Analyze => get(analyze_handler),
             ServerRoute::StatusHistory => get(status_history_handler),
             ServerRoute::PricesHistory => get(prices_history_handler),
+            ServerRoute::OrdersHistory => get(orders_history_handler),
             ServerRoute::Init => post(init_handler),
             ServerRoute::Routes => get(routes_handler),
         }
@@ -165,6 +173,7 @@ mod test {
                 ("GET", "/analyze"),
                 ("GET", "/history/status"),
                 ("GET", "/history/prices"),
+                ("GET", "/history/orders"),
                 ("POST", "/init"),
                 ("GET", "/routes"),
             ]

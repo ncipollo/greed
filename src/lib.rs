@@ -283,6 +283,50 @@ pub async fn fetch_price_history(
     Ok(())
 }
 
+/// Prints the orders greed recorded when it placed them (the `orders` table), with fills and
+/// slippage, filtered by time range and optionally by symbol. This reads the local database; for
+/// the broker's own view of recent orders see `fetch_recent_orders`.
+pub async fn fetch_order_history(
+    symbols: &[AssetSymbol],
+    range: Range<DateTime<Utc>>,
+    format: OutputFormat,
+    db_path: Option<PathBuf>,
+) -> Result<(), GreedError> {
+    let path = db::path_for_override(db_path.as_deref());
+    let records = match db::open_read_only_with_retry(&path).await? {
+        Some(connection) => db::orders::select_in_range(&connection, range)?
+            .into_iter()
+            .filter(|r| matches_symbol_filter(symbols, &AssetSymbol::from(r.symbol.as_str())))
+            .collect(),
+        None => Vec::new(),
+    };
+    match format {
+        OutputFormat::Text => {
+            let mut table = Table::new();
+            table.set_header([
+                "Submitted",
+                "Symbol",
+                "Side",
+                "Type",
+                "Amount",
+                "Status",
+                "Filled",
+                "Reference",
+                "Fill price",
+                "Slippage (bps)",
+            ]);
+            for record in records {
+                table.add_row(record.table_row());
+            }
+            println!("{table}");
+        }
+        OutputFormat::Json => {
+            println!("{}", serde_json::to_string_pretty(&records)?);
+        }
+    }
+    Ok(())
+}
+
 fn matches_symbol_filter(symbols: &[AssetSymbol], symbol: &AssetSymbol) -> bool {
     symbols.is_empty() || symbols.contains(symbol)
 }
