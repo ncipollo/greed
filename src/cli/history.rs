@@ -1,5 +1,6 @@
 use crate::cli::history::orders::OrdersHistoryArgs;
 use crate::cli::history::prices::PricesArgs;
+use crate::cli::history::slippage::SlippageHistoryArgs;
 use crate::cli::history::status::StatusHistoryArgs;
 use clap::{Args, Subcommand};
 
@@ -7,6 +8,7 @@ mod orders;
 mod output_format;
 mod prices;
 mod range;
+mod slippage;
 mod status;
 
 #[derive(Args, Debug)]
@@ -23,4 +25,8 @@ pub enum HistoryCommand {
     Prices(PricesArgs),
     #[command(about = "Fetch orders greed recorded when it placed them, with fills and slippage")]
     Orders(OrdersHistoryArgs),
+    #[command(
+        about = "Summarize mean and median slippage of recorded orders, overall and per symbol"
+    )]
+    Slippage(SlippageHistoryArgs),
 }
