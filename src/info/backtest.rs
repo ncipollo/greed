@@ -3,8 +3,9 @@ pub fn render() -> String {
 
 `greed backtest <CONFIG>` replays a greed config against stored historical
 minute bars and prints how it would have done. It trades a simulated account;
-nothing touches a live account, and the simulation itself makes no network
-calls and no database writes.
+it never places orders, and the simulation itself makes no network calls and
+no database writes. Only the preflight backfill of missing bars uses an
+account (the live one, or the paper one with -s).
 
 USAGE
   greed backtest <CONFIG> [OPTIONS]
@@ -21,6 +22,8 @@ OPTIONS
   --days N, --months N,    range covering the last N days / months / years.
   --years N                Cannot be combined with --from.
                            With no range option the window is the last year.
+  -s, --is-simulated       backfill missing bars with the paper account's
+                           credentials (SIMULATED_APCA_*), not the live ones
   --db-path PATH           DuckDB file holding the bars. Defaults to greed.duckdb
                            next to the config.
   --trace PATH             write a trace of the run. The format comes from the
@@ -35,9 +38,10 @@ OPTIONS
 
 HOW IT RUNS
   1. Preflight: the stored bars are checked against the range. Anything missing
-     is backfilled first from the platform named in the config (the same
-     gap-only fetch as `greed backfill`; see `greed info backfill`). If the
-     data is already stored, no platform is created and no network is used.
+     is backfilled first from the platform named in the config, using the live
+     account unless -s is given (the same gap-only fetch as `greed backfill`;
+     see `greed info backfill`). If the data is already stored, no platform
+     is created and no network is used.
   2. Simulation: the bars are loaded into memory and a simulated clock steps
      through the range at the config's interval, running every strategy once
      per step.
@@ -71,6 +75,7 @@ TRACE
 
 EXAMPLES
   greed backtest greed.toml --months 6
+  greed backtest greed.toml -s --months 6
   greed backtest greed.toml --from 2026-01-01 --fee 1 --slippage-bps 5 --trace run.html
 "#
     .to_string()

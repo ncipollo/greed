@@ -19,6 +19,9 @@ pub struct BacktestArgs {
     /// How far every fill price moves against you, in basis points (1 bp = 0.01%). Defaults to none.
     #[arg(long, value_name = "BPS", default_value_t = 0.0)]
     pub slippage_bps: f64,
+    /// Use a simulated financial platform instead of a live account when backfilling missing bars.
+    #[arg(short = 's', long)]
+    pub is_simulated: bool,
     /// Override the path to the DuckDB database file holding backfilled bars. Defaults to
     /// "greed.duckdb" next to the config file, like `run` and `backfill`.
     #[arg(long, value_name = "PATH")]
@@ -50,6 +53,7 @@ impl From<BacktestArgs> for BacktestOptions {
                 fee: value.fee,
                 slippage_bps: value.slippage_bps,
             },
+            is_simulated: value.is_simulated,
             db_path: value.db_path,
             trace: value.trace,
         }
@@ -108,6 +112,19 @@ mod test {
         assert_eq!(none.costs, greed::backtest::TradingCosts::default());
         assert_eq!(costs.costs.fee, 1.5);
         assert_eq!(costs.costs.slippage_bps, 10.0);
+    }
+
+    #[test]
+    fn is_simulated_defaults_to_false_and_parses_short_and_long() {
+        let live: BacktestOptions = parse(&["greed.toml"]).expect("parse").into();
+        let short: BacktestOptions = parse(&["greed.toml", "-s"]).expect("parse").into();
+        let long: BacktestOptions = parse(&["greed.toml", "--is-simulated"])
+            .expect("parse")
+            .into();
+
+        assert!(!live.is_simulated);
+        assert!(short.is_simulated);
+        assert!(long.is_simulated);
     }
 
     #[test]
