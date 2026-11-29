@@ -621,6 +621,71 @@ do = { sell_all = true }
         assert!(finals[1] < finals[0], "{finals:?}");
     }
 
+    /// Buys VTI whenever it is under its 10% target and sells everything once the position is up
+    /// `sell_gain_percent`.
+    fn sell_on_gain_config(sell_gain_percent: f64) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("greed_cfg_{}.toml", Uuid::new_v4()));
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+interval = 60
+platform = "alpaca"
+
+[[tactics]]
+name = "gain"
+
+[tactics.buy]
+for = {{ stock = "$VTI" }}
+when = {{ always = true }}
+do = {{ buy_percent = 10 }}
+
+[tactics.sell]
+for = {{ stock = "$VTI" }}
+when = {{ gain_above_percent = {sell_gain_percent} }}
+do = {{ sell_all = true }}
+"#
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    /// How many sells the config makes over the seeded $100 to $110 (+10%) move.
+    async fn sell_count(sell_gain_percent: f64) -> usize {
+        let db_path = temp_db();
+        let config_path = sell_on_gain_config(sell_gain_percent);
+        let trace_path = std::env::temp_dir().join(format!("greed_trace_{}.json", Uuid::new_v4()));
+        let start = Utc.with_ymd_and_hms(2026, 1, 5, 14, 30, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 1, 5, 15, 30, 0).unwrap();
+        seed_bars(&db_path, start, end);
+        let mut opts = simulation_options(config_path.clone(), db_path.clone());
+        opts.trace = Some(trace_path.clone());
+
+        let prepared = prepare(opts, now(), no_platform, &Progress::quiet())
+            .await
+            .unwrap();
+        simulate(prepared, &Progress::quiet()).await.unwrap();
+
+        let trace: BacktestTrace =
+            serde_json::from_str(&std::fs::read_to_string(&trace_path).unwrap()).unwrap();
+        std::fs::remove_file(&db_path).ok();
+        std::fs::remove_file(&config_path).ok();
+        std::fs::remove_file(&trace_path).ok();
+        trace
+            .events
+            .iter()
+            .filter(|event| event.side == trace::TraceSide::Sell)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_gain_above_sell_fires_once_the_position_is_up_past_the_threshold() {
+        // The seeded price rises 10%. A 5% threshold is crossed, so it sells; a 50% one never is.
+        assert!(sell_count(5.0).await >= 1);
+        assert_eq!(sell_count(50.0).await, 0);
+    }
+
     #[tokio::test]
     async fn the_same_inputs_give_the_same_result() {
         let db_path = temp_db();
