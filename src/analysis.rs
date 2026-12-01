@@ -1,71 +1,57 @@
-use crate::analysis::fetcher::BarsFetcher;
-use crate::analysis::result::BarsResult;
-use crate::analysis::state::AnalysisState;
+use crate::analysis::cache::{BarAnalysis, BarAnalysisCache};
 use crate::asset::AssetSymbol;
 use crate::clock::{Clock, SystemClock};
 use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+pub mod cache;
 pub mod fetcher;
 pub mod result;
-mod state;
 pub(crate) mod time_range;
 
+/// Each analyzed symbol's bars, shared with the cache they came from.
+pub type AnalysisBySymbol = Arc<HashMap<AssetSymbol, Arc<BarAnalysis>>>;
+
 pub struct AssetAnalyzer {
-    mutable_state: Arc<Mutex<AnalysisState>>,
+    cache: Arc<BarAnalysisCache>,
     platform: Arc<dyn FinancialPlatform>,
     clock: Arc<dyn Clock>,
 }
 
 impl AssetAnalyzer {
+    /// An analyzer with its own empty cache on the live clock, so it always fetches fresh bars.
     pub fn new(platform: Arc<dyn FinancialPlatform>) -> Self {
-        Self::with_clock(platform, Arc::new(SystemClock))
+        Self::with_cache(platform, Arc::new(SystemClock), Default::default())
     }
 
-    /// Bars are refetched once per UTC day as seen by `clock`.
-    pub fn with_clock(platform: Arc<dyn FinancialPlatform>, clock: Arc<dyn Clock>) -> Self {
+    /// Bars come from `cache`, which refetches them once per UTC day as seen by `clock`.
+    pub fn with_cache(
+        platform: Arc<dyn FinancialPlatform>,
+        clock: Arc<dyn Clock>,
+        cache: Arc<BarAnalysisCache>,
+    ) -> Self {
         Self {
-            mutable_state: Arc::new(Mutex::new(Default::default())),
+            cache,
             platform,
             clock,
         }
     }
 
+    /// The analysis of every asset, or an error if any of them can't be fetched. Assets that
+    /// were fetched stay cached.
     pub async fn analyze_bars(
         &self,
-        assets: &Vec<AssetSymbol>,
-    ) -> Result<Arc<HashMap<AssetSymbol, BarsResult>>, GreedError> {
-        self.refresh_bars_if_needed(assets).await?;
-        Ok(self.bars_by_symbol())
-    }
-
-    async fn refresh_bars_if_needed(&self, assets: &Vec<AssetSymbol>) -> Result<(), GreedError> {
+        assets: &[AssetSymbol],
+    ) -> Result<AnalysisBySymbol, GreedError> {
         let now = self.clock.now();
-        let should_fetch = self.mutable_state.lock().unwrap().should_fetch(now);
-        if should_fetch {
-            let fetch_result = self.fetch_bars(assets).await?;
-            *self.mutable_state.lock().unwrap() = AnalysisState::new(fetch_result, now);
-        }
-        Ok(())
-    }
-
-    async fn fetch_bars(
-        &self,
-        assets: &Vec<AssetSymbol>,
-    ) -> Result<HashMap<AssetSymbol, BarsResult>, GreedError> {
-        let fetcher = BarsFetcher::with_clock(self.platform.clone(), self.clock.as_ref());
-        let mut results_by_symbol = HashMap::new();
+        let mut analysis_by_symbol = HashMap::new();
         for symbol in assets {
-            let results = fetcher.fetch(symbol).await?;
-            results_by_symbol.insert(symbol.clone(), results);
+            let analysis = self.cache.analysis(&self.platform, symbol, now).await?;
+            analysis_by_symbol.insert(symbol.clone(), analysis);
         }
-        Ok(results_by_symbol)
-    }
-
-    fn bars_by_symbol(&self) -> Arc<HashMap<AssetSymbol, BarsResult>> {
-        self.mutable_state.lock().unwrap().bars_by_symbol.clone()
+        Ok(Arc::new(analysis_by_symbol))
     }
 }
 
@@ -73,82 +59,37 @@ impl AssetAnalyzer {
 mod test {
     use super::*;
     use crate::clock::SimulatedClock;
+    use crate::platform::bars::Bars;
     use crate::platform::MockPlatform;
-    use chrono::{Duration, TimeZone, Utc};
+    use chrono::{TimeZone, Utc};
 
     #[tokio::test]
-    async fn refetches_bars_when_the_simulated_clock_crosses_midnight() {
-        let platform = Arc::new(MockPlatform::new());
+    async fn a_retry_only_fetches_the_symbols_that_failed() {
+        let bars = || Ok(Bars::default());
+        // VTI's four requests succeed, then SPY's first one fails.
+        let platform = Arc::new(MockPlatform::new().with_bars_results(vec![
+            bars(),
+            bars(),
+            bars(),
+            bars(),
+            Err("bars unavailable".to_string()),
+        ]));
         let clock = Arc::new(SimulatedClock::new(
             Utc.with_ymd_and_hms(2026, 1, 5, 12, 0, 0).unwrap(),
         ));
-        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock.clone());
-        let assets = vec![AssetSymbol::new("VTI")];
+        let analyzer = AssetAnalyzer::with_cache(platform.clone(), clock, Default::default());
+        let assets = [AssetSymbol::new("VTI"), AssetSymbol::new("SPY")];
 
-        analyzer.analyze_bars(&assets).await.unwrap();
-        let after_first = platform.bar_requests().len();
-        analyzer.analyze_bars(&assets).await.unwrap();
-        let after_same_day = platform.bar_requests().len();
-        clock.advance(Duration::hours(26));
-        analyzer.analyze_bars(&assets).await.unwrap();
+        assert!(analyzer.analyze_bars(&assets).await.is_err());
+        let analysis = analyzer.analyze_bars(&assets).await.unwrap();
 
-        assert!(after_first > 0);
-        assert_eq!(after_same_day, after_first);
-        assert_eq!(platform.bar_requests().len(), after_first * 2);
-    }
-
-    #[tokio::test]
-    async fn keeps_cached_bars_for_the_whole_utc_day() {
-        let platform = Arc::new(MockPlatform::new());
-        let clock = Arc::new(SimulatedClock::new(
-            Utc.with_ymd_and_hms(2026, 1, 5, 0, 1, 0).unwrap(),
-        ));
-        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock.clone());
-        let assets = vec![AssetSymbol::new("VTI")];
-
-        analyzer.analyze_bars(&assets).await.unwrap();
-        let after_first = platform.bar_requests().len();
-        clock.set(Utc.with_ymd_and_hms(2026, 1, 5, 23, 59, 0).unwrap());
-        analyzer.analyze_bars(&assets).await.unwrap();
-
-        assert_eq!(platform.bar_requests().len(), after_first);
-    }
-
-    #[tokio::test]
-    async fn refetches_bars_just_after_utc_midnight() {
-        let platform = Arc::new(MockPlatform::new());
-        let clock = Arc::new(SimulatedClock::new(
-            Utc.with_ymd_and_hms(2026, 1, 5, 23, 59, 0).unwrap(),
-        ));
-        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock.clone());
-        let assets = vec![AssetSymbol::new("VTI")];
-
-        analyzer.analyze_bars(&assets).await.unwrap();
-        let after_first = platform.bar_requests().len();
-        clock.advance(Duration::minutes(2));
-        analyzer.analyze_bars(&assets).await.unwrap();
-
-        assert_eq!(platform.bar_requests().len(), after_first * 2);
-    }
-
-    #[tokio::test]
-    async fn bar_windows_are_measured_from_the_clock() {
-        let platform = Arc::new(MockPlatform::new());
-        let clock = Arc::new(SimulatedClock::new(
-            Utc.with_ymd_and_hms(2024, 4, 22, 12, 0, 0).unwrap(),
-        ));
-        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock);
-
-        analyzer
-            .analyze_bars(&vec![AssetSymbol::new("VTI")])
-            .await
-            .unwrap();
-
-        // Monday 2024-04-22: the last trading day is Friday 2024-04-19.
-        let first = &platform.bar_requests()[0];
-        assert_eq!(
-            first.start,
-            Utc.with_ymd_and_hms(2024, 4, 19, 0, 0, 0).unwrap()
-        );
+        assert_eq!(analysis.len(), 2);
+        let requested: Vec<String> = platform
+            .bar_requests()
+            .iter()
+            .map(|r| r.symbol.symbol.clone())
+            .collect();
+        assert_eq!(requested.iter().filter(|s| *s == "VTI").count(), 4);
+        assert_eq!(requested.iter().filter(|s| *s == "SPY").count(), 5);
     }
 }

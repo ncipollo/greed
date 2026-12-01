@@ -7,6 +7,7 @@ use crate::platform::bar::bar_request::BarRequest;
 use crate::platform::bar::time_frame::TimeFrame;
 use crate::platform::bars::Bars;
 use crate::platform::FinancialPlatform;
+use chrono::{DateTime, Utc};
 use std::sync::Arc;
 
 pub struct BarsFetcher {
@@ -16,14 +17,14 @@ pub struct BarsFetcher {
 
 impl BarsFetcher {
     pub fn new(platform: Arc<dyn FinancialPlatform>) -> Self {
-        Self::with_clock(platform, &SystemClock)
+        Self::at(platform, SystemClock.now())
     }
 
-    /// Time windows are measured back from the clock's current time.
-    pub fn with_clock(platform: Arc<dyn FinancialPlatform>, clock: &dyn Clock) -> Self {
+    /// Time windows are measured back from `now`.
+    pub fn at(platform: Arc<dyn FinancialPlatform>, now: DateTime<Utc>) -> Self {
         BarsFetcher {
             platform,
-            time_ranges: FetcherTimeRanges::new(clock),
+            time_ranges: FetcherTimeRanges::at(now),
         }
     }
 

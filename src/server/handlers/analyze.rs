@@ -33,7 +33,8 @@ pub async fn analyze_handler(
     let bars_by_symbol = analyzer.analyze_bars(&symbols).await?;
     let results = symbols
         .iter()
-        .filter_map(|symbol| bars_by_symbol.get(symbol).cloned())
+        .filter_map(|symbol| bars_by_symbol.get(symbol))
+        .map(|analysis| analysis.bars.clone())
         .collect();
     Ok(Json(results))
 }

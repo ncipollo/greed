@@ -1,3 +1,4 @@
+use crate::analysis::cache::BarAnalysisCache;
 use crate::asset::AssetSymbol;
 use crate::clock::Timing;
 use crate::config::strategy::StrategyConfig;
@@ -19,12 +20,19 @@ pub struct ConfigStrategyProvider {
     strategy_config: StrategyConfig,
     tactic_configs: Vec<TacticConfig>,
     timing: Timing,
+    bar_cache: Arc<BarAnalysisCache>,
 }
 
 impl ConfigStrategyProvider {
     /// Wires the runners it provides to `timing` instead of the live clock and pacer.
     pub fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
+        self
+    }
+
+    /// Gives the runners it builds a cache shared with other tactics.
+    pub fn with_bar_cache(mut self, bar_cache: Arc<BarAnalysisCache>) -> Self {
+        self.bar_cache = bar_cache;
         self
     }
 
@@ -41,6 +49,7 @@ impl ConfigStrategyProvider {
             strategy_config,
             tactic_configs,
             timing: Timing::default(),
+            bar_cache: Default::default(),
         })
     }
 }
@@ -57,6 +66,7 @@ impl StrategyRunnerProvider for ConfigStrategyProvider {
                     self.platform.clone(),
                     self.strategy_config.properties(),
                     self.timing.clock.clone(),
+                    self.bar_cache.clone(),
                 )
             })
             .collect();

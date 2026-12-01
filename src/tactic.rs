@@ -1,6 +1,6 @@
 use crate::activity::{with_tactic, TacticContext};
-use crate::analysis::result::BarsResult;
-use crate::analysis::AssetAnalyzer;
+use crate::analysis::cache::BarAnalysisCache;
+use crate::analysis::{AnalysisBySymbol, AssetAnalyzer};
 use crate::asset::AssetSymbol;
 use crate::clock::Clock;
 use crate::config::quote_fetcher_config::QuoteFetcherConfig;
@@ -44,9 +44,10 @@ impl TacticRunner {
         platform: Arc<dyn FinancialPlatform>,
         strategy_properties: StrategyProperties,
         clock: Arc<dyn Clock>,
+        bar_cache: Arc<BarAnalysisCache>,
     ) -> Self {
         Self {
-            asset_analyzer: AssetAnalyzer::with_clock(platform.clone(), clock),
+            asset_analyzer: AssetAnalyzer::with_cache(platform.clone(), clock, bar_cache),
             config,
             platform,
             strategy_properties,
@@ -67,16 +68,14 @@ impl TacticRunner {
         let positions = self.fetch_positions().await?;
         let open_orders = self.fetch_open_orders().await?;
 
-        let (bar_analysis, quotes): (
-            Arc<HashMap<AssetSymbol, BarsResult>>,
-            HashMap<AssetSymbol, Quote>,
-        ) = if self.config.should_fetch_quotes() {
-            let bar_analysis = self.asset_analyzer.analyze_bars(&symbols).await?;
-            let quotes: HashMap<AssetSymbol, Quote> = self.fetch_quotes(&symbols).await?;
-            (bar_analysis, quotes)
-        } else {
-            (Arc::new(HashMap::new()), HashMap::new())
-        };
+        let (bar_analysis, quotes): (AnalysisBySymbol, HashMap<AssetSymbol, Quote>) =
+            if self.config.should_fetch_quotes() {
+                let bar_analysis = self.asset_analyzer.analyze_bars(&symbols).await?;
+                let quotes: HashMap<AssetSymbol, Quote> = self.fetch_quotes(&symbols).await?;
+                (bar_analysis, quotes)
+            } else {
+                (Arc::new(HashMap::new()), HashMap::new())
+            };
 
         let state = TacticState::new(
             account,

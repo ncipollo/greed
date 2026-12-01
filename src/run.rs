@@ -1,3 +1,4 @@
+use crate::analysis::cache::BarAnalysisCache;
 use crate::asset::AssetSymbol;
 use crate::backtest::BacktestPlatform;
 use crate::clock::Timing;
@@ -75,11 +76,14 @@ impl GreedRunner {
         record_history: bool,
         timing: Timing,
     ) -> Result<Self, GreedError> {
+        // One cache for every tactic, top-level or from a strategy, however long its runner lives.
+        let bar_cache = Arc::new(BarAnalysisCache::default());
         let config_strategy = Box::new(TacticStrategyRunner::from_config_with_timing(
-            &config, &platform, &timing,
+            &config, &platform, &timing, &bar_cache,
         ));
         let factory = StrategyProviderFactory::new(&config, config_path, &platform)
-            .with_timing(timing.clone());
+            .with_timing(timing.clone())
+            .with_bar_cache(bar_cache);
         let strategy_providers = factory.create_providers().await?;
 
         // Accumulate assets from all providers
@@ -267,6 +271,8 @@ impl GreedRunner {
 #[cfg(test)]
 mod test {
     use crate::asset::AssetSymbol;
+    use crate::clock::{SimulatedClock, Timing};
+    use crate::config::strategy::StrategyConfig;
     use crate::config::Config;
     use crate::db::bootstrap_at;
     use crate::fixture;
@@ -274,8 +280,10 @@ mod test {
     use crate::platform::quote::Quote;
     use crate::platform::MockPlatform;
     use crate::run::GreedRunner;
+    use chrono::{TimeZone, Utc};
     use duckdb::Connection;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -308,10 +316,9 @@ mod test {
 
     #[tokio::test]
     async fn run_tick_records_minute_bars_once_per_minute() {
-        use crate::clock::{SimulatedClock, Timing};
         use crate::platform::bar::Bar;
         use crate::platform::bars::Bars;
-        use chrono::{Duration as ChronoDuration, TimeZone, Utc};
+        use chrono::Duration as ChronoDuration;
         let db_path = temp_db_path();
         bootstrap_at(&db_path).expect("bootstrap should succeed");
         let mut config = fixture::config("config_single_tactic.toml").await;
@@ -391,10 +398,49 @@ mod test {
         std::fs::remove_file(&db_path).ok();
     }
 
+    #[tokio::test]
+    async fn strategy_and_top_level_tactics_share_cached_bars_across_ticks() {
+        let platform = Arc::new(MockPlatform::new());
+        // Two strategy files and a top-level tactic, all trading VTI.
+        let strategy = StrategyConfig::LocalFile {
+            path: "config_single_tactic.toml".to_string(),
+            properties: Default::default(),
+        };
+        let config = Config {
+            interval: 3600,
+            strategies: vec![strategy.clone(), strategy],
+            tactics: fixture::config("config_single_tactic.toml").await.tactics,
+            ..Default::default()
+        };
+        let clock = Arc::new(SimulatedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 5, 12, 0, 0).unwrap(),
+        ));
+        let runner = GreedRunner::with_timing(
+            config,
+            fixture::path("config_strategic.toml"),
+            platform.clone(),
+            PathBuf::from("unused.duckdb"),
+            false,
+            Timing::simulated(clock.clone()),
+        )
+        .await
+        .expect("runner should build");
+
+        for _ in 0..3 {
+            runner.evaluate_strategies(Duration::ZERO).await;
+            clock.advance(chrono::Duration::hours(1));
+        }
+        // One symbol's four windows, once, while every tactic gets quotes on every tick.
+        assert_eq!(platform.bar_requests().len(), 4);
+        assert_eq!(platform.quote_request_count(), 9);
+
+        clock.advance(chrono::Duration::days(1));
+        runner.evaluate_strategies(Duration::ZERO).await;
+        assert_eq!(platform.bar_requests().len(), 8);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn evaluate_strategies_skips_history_and_pacing_when_simulated() {
-        use crate::clock::{SimulatedClock, Timing};
-        use chrono::{TimeZone, Utc};
         let db_path = temp_db_path();
         bootstrap_at(&db_path).expect("bootstrap should succeed");
         let mut config = fixture::config("config_single_tactic.toml").await;

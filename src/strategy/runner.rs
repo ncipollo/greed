@@ -1,3 +1,4 @@
+use crate::analysis::cache::BarAnalysisCache;
 use crate::asset::AssetSymbol;
 use crate::clock::{Pacer, Timing};
 use crate::config::strategy::StrategyProperties;
@@ -42,13 +43,14 @@ impl TacticStrategyRunner {
 
     #[cfg(test)]
     pub fn from_config(config: &Config, platform: &Arc<dyn FinancialPlatform>) -> Self {
-        Self::from_config_with_timing(config, platform, &Timing::default())
+        Self::from_config_with_timing(config, platform, &Timing::default(), &Default::default())
     }
 
     pub fn from_config_with_timing(
         config: &Config,
         platform: &Arc<dyn FinancialPlatform>,
         timing: &Timing,
+        bar_cache: &Arc<BarAnalysisCache>,
     ) -> Self {
         let loop_interval = Duration::from_secs(config.interval);
 
@@ -62,6 +64,7 @@ impl TacticStrategyRunner {
                     platform.clone(),
                     Default::default(),
                     timing.clock.clone(),
+                    bar_cache.clone(),
                 )
             })
             .collect();

@@ -21,6 +21,7 @@ pub struct MockPlatform {
     bars: Bars,
     bars_results: Mutex<VecDeque<Result<Bars, String>>>,
     bar_requests: Mutex<Vec<BarRequest>>,
+    quote_request_count: Mutex<usize>,
     place_order_result: Order,
     placed_orders: Mutex<Vec<OrderRequest>>,
 }
@@ -42,6 +43,7 @@ impl MockPlatform {
             bars: Bars::default(),
             bars_results: Mutex::new(VecDeque::new()),
             bar_requests: Mutex::new(Vec::new()),
+            quote_request_count: Mutex::new(0),
             place_order_result: Order::default(),
             placed_orders: Mutex::new(Vec::new()),
         }
@@ -93,6 +95,10 @@ impl MockPlatform {
         self.bar_requests.lock().unwrap().clone()
     }
 
+    pub fn quote_request_count(&self) -> usize {
+        *self.quote_request_count.lock().unwrap()
+    }
+
     pub fn placed_orders(&self) -> Vec<OrderRequest> {
         self.placed_orders.lock().unwrap().clone()
     }
@@ -117,6 +123,7 @@ impl FinancialPlatform for MockPlatform {
     }
 
     async fn latest_quotes(&self, _symbols: &[AssetSymbol]) -> Result<Vec<Quote>, GreedError> {
+        *self.quote_request_count.lock().unwrap() += 1;
         Ok(self.quotes.clone())
     }
 

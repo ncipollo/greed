@@ -1,3 +1,4 @@
+use crate::analysis::cache::BarAnalysisCache;
 use crate::clock::Timing;
 use crate::config::strategy::StrategyConfig;
 use crate::config::Config;
@@ -15,6 +16,7 @@ pub struct StrategyProviderFactory<'a> {
     config_path: PathBuf,
     platform: &'a Arc<dyn FinancialPlatform>,
     timing: Timing,
+    bar_cache: Arc<BarAnalysisCache>,
 }
 
 impl<'a> StrategyProviderFactory<'a> {
@@ -28,12 +30,19 @@ impl<'a> StrategyProviderFactory<'a> {
             config_path,
             platform,
             timing: Timing::default(),
+            bar_cache: Default::default(),
         }
     }
 
     /// Wires the strategies it creates to `timing` instead of the live clock and pacer.
     pub fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
+        self
+    }
+
+    /// Has every config strategy it creates share `bar_cache`.
+    pub fn with_bar_cache(mut self, bar_cache: Arc<BarAnalysisCache>) -> Self {
+        self.bar_cache = bar_cache;
         self
     }
 
@@ -72,7 +81,8 @@ impl<'a> StrategyProviderFactory<'a> {
                     strategy_config,
                 )
                 .await?
-                .with_timing(self.timing.clone());
+                .with_timing(self.timing.clone())
+                .with_bar_cache(self.bar_cache.clone());
                 Ok(Box::new(provider))
             }
         }
