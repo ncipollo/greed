@@ -216,7 +216,7 @@ impl GreedRunner {
         self.config_strategy.run(&self.config_assets).await;
     }
 
-    async fn provide_strategy_runners(&self) -> Result<Vec<Box<dyn StrategyRunner>>, GreedError> {
+    async fn provide_strategy_runners(&self) -> Result<Vec<Arc<dyn StrategyRunner>>, GreedError> {
         let mut runners = Vec::new();
         for provider in &self.strategy_providers {
             let runner = provider.provide_strategy_runner().await?;
@@ -267,6 +267,8 @@ impl GreedRunner {
 #[cfg(test)]
 mod test {
     use crate::asset::AssetSymbol;
+    use crate::clock::{SimulatedClock, Timing};
+    use crate::config::strategy::StrategyConfig;
     use crate::config::Config;
     use crate::db::bootstrap_at;
     use crate::fixture;
@@ -274,8 +276,10 @@ mod test {
     use crate::platform::quote::Quote;
     use crate::platform::MockPlatform;
     use crate::run::GreedRunner;
+    use chrono::{TimeZone, Utc};
     use duckdb::Connection;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -308,10 +312,9 @@ mod test {
 
     #[tokio::test]
     async fn run_tick_records_minute_bars_once_per_minute() {
-        use crate::clock::{SimulatedClock, Timing};
         use crate::platform::bar::Bar;
         use crate::platform::bars::Bars;
-        use chrono::{Duration as ChronoDuration, TimeZone, Utc};
+        use chrono::Duration as ChronoDuration;
         let db_path = temp_db_path();
         bootstrap_at(&db_path).expect("bootstrap should succeed");
         let mut config = fixture::config("config_single_tactic.toml").await;
@@ -391,10 +394,87 @@ mod test {
         std::fs::remove_file(&db_path).ok();
     }
 
+    #[tokio::test]
+    async fn strategy_tactics_fetch_bars_once_per_utc_day_and_quotes_every_tick() {
+        let platform = Arc::new(MockPlatform::new());
+        let (runner, clock) = strategy_runner_at_noon(platform.clone()).await;
+
+        runner.evaluate_strategies(Duration::ZERO).await;
+        let bars_per_fetch = platform.bar_requests().len();
+        for _ in 0..4 {
+            clock.advance(chrono::Duration::hours(1));
+            runner.evaluate_strategies(Duration::ZERO).await;
+        }
+
+        assert!(bars_per_fetch > 0);
+        assert_eq!(platform.bar_requests().len(), bars_per_fetch);
+        assert_eq!(platform.quote_request_count(), 5);
+    }
+
+    #[tokio::test]
+    async fn strategy_tactics_refetch_bars_on_the_next_utc_day() {
+        let platform = Arc::new(MockPlatform::new());
+        let (runner, clock) = strategy_runner_at_noon(platform.clone()).await;
+
+        runner.evaluate_strategies(Duration::ZERO).await;
+        let bars_per_fetch = platform.bar_requests().len();
+        clock.advance(chrono::Duration::days(1));
+        runner.evaluate_strategies(Duration::ZERO).await;
+
+        assert_eq!(platform.bar_requests().len(), bars_per_fetch * 2);
+    }
+
+    #[tokio::test]
+    async fn strategy_tactics_retry_a_failed_bar_fetch_on_the_next_tick() {
+        let platform = Arc::new(
+            MockPlatform::new().with_bars_results(vec![Err("bars unavailable".to_string())]),
+        );
+        let (runner, _) = strategy_runner_at_noon(platform.clone()).await;
+
+        // The first tick fails on its first bar request, so it never gets to quotes.
+        runner.evaluate_strategies(Duration::ZERO).await;
+        assert_eq!(platform.bar_requests().len(), 1);
+        assert_eq!(platform.quote_request_count(), 0);
+
+        runner.evaluate_strategies(Duration::ZERO).await;
+        let after_retry = platform.bar_requests().len();
+        runner.evaluate_strategies(Duration::ZERO).await;
+
+        assert!(after_retry > 1);
+        assert_eq!(platform.bar_requests().len(), after_retry);
+        assert_eq!(platform.quote_request_count(), 2);
+    }
+
+    /// A runner whose only tactics come from a strategy file, on a simulated clock.
+    async fn strategy_runner_at_noon(
+        platform: Arc<MockPlatform>,
+    ) -> (GreedRunner, Arc<SimulatedClock>) {
+        let config = Config {
+            interval: 3600,
+            strategies: vec![StrategyConfig::LocalFile {
+                path: "config_single_tactic.toml".to_string(),
+                properties: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let clock = Arc::new(SimulatedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 5, 12, 0, 0).unwrap(),
+        ));
+        let runner = GreedRunner::with_timing(
+            config,
+            fixture::path("config_strategic.toml"),
+            platform,
+            PathBuf::from("unused.toml"),
+            false,
+            Timing::simulated(clock.clone()),
+        )
+        .await
+        .expect("runner should build");
+        (runner, clock)
+    }
+
     #[tokio::test(start_paused = true)]
     async fn evaluate_strategies_skips_history_and_pacing_when_simulated() {
-        use crate::clock::{SimulatedClock, Timing};
-        use chrono::{TimeZone, Utc};
         let db_path = temp_db_path();
         bootstrap_at(&db_path).expect("bootstrap should succeed");
         let mut config = fixture::config("config_single_tactic.toml").await;

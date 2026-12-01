@@ -10,7 +10,7 @@ use crate::strategy::runner::{StrategyRunner, TacticStrategyRunner};
 use crate::tactic::TacticRunner;
 use async_trait::async_trait;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub struct ConfigStrategyProvider {
@@ -19,12 +19,15 @@ pub struct ConfigStrategyProvider {
     strategy_config: StrategyConfig,
     tactic_configs: Vec<TacticConfig>,
     timing: Timing,
+    /// Built on first use and kept, so each tactic's bar cache lasts between ticks.
+    runner: OnceLock<Arc<TacticStrategyRunner>>,
 }
 
 impl ConfigStrategyProvider {
     /// Wires the runners it provides to `timing` instead of the live clock and pacer.
     pub fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
+        self.runner = OnceLock::new();
         self
     }
 
@@ -41,13 +44,11 @@ impl ConfigStrategyProvider {
             strategy_config,
             tactic_configs,
             timing: Timing::default(),
+            runner: OnceLock::new(),
         })
     }
-}
 
-#[async_trait]
-impl StrategyRunnerProvider for ConfigStrategyProvider {
-    async fn provide_strategy_runner(&self) -> Result<Box<dyn StrategyRunner>, GreedError> {
+    fn build_runner(&self) -> TacticStrategyRunner {
         let tactic_runners = self
             .tactic_configs
             .iter()
@@ -60,13 +61,20 @@ impl StrategyRunnerProvider for ConfigStrategyProvider {
                 )
             })
             .collect();
-        let strategy_runner = TacticStrategyRunner::with_pacer(
+        TacticStrategyRunner::with_pacer(
             self.loop_interval,
             self.strategy_config.properties().clone(),
             tactic_runners,
             self.timing.pacer.clone(),
-        );
-        Ok(Box::new(strategy_runner))
+        )
+    }
+}
+
+#[async_trait]
+impl StrategyRunnerProvider for ConfigStrategyProvider {
+    async fn provide_strategy_runner(&self) -> Result<Arc<dyn StrategyRunner>, GreedError> {
+        let runner = self.runner.get_or_init(|| Arc::new(self.build_runner()));
+        Ok(runner.clone())
     }
 
     fn config_assets(&self) -> Vec<AssetSymbol> {

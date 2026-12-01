@@ -44,7 +44,7 @@ impl AgentStrategyProvider {
 
 #[async_trait]
 impl StrategyRunnerProvider for AgentStrategyProvider {
-    async fn provide_strategy_runner(&self) -> Result<Box<dyn StrategyRunner>, GreedError> {
+    async fn provide_strategy_runner(&self) -> Result<Arc<dyn StrategyRunner>, GreedError> {
         let name = self.strategy_config.properties().name;
         info!("running agent strategy: {name}");
         let runner = AgentStrategyRunner::new(
@@ -52,7 +52,7 @@ impl StrategyRunnerProvider for AgentStrategyProvider {
             self.platform.clone(),
             self.working_dir.clone(),
         );
-        Ok(Box::new(runner))
+        Ok(Arc::new(runner))
     }
 
     fn config_assets(&self) -> Vec<AssetSymbol> {
