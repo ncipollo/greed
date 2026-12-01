@@ -5,7 +5,6 @@ use crate::asset::AssetSymbol;
 use crate::clock::{Clock, SystemClock};
 use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
-use chrono::Local;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +24,7 @@ impl AssetAnalyzer {
         Self::with_clock(platform, Arc::new(SystemClock))
     }
 
-    /// Bars are refetched once per calendar day as seen by `clock`.
+    /// Bars are refetched once per UTC day as seen by `clock`.
     pub fn with_clock(platform: Arc<dyn FinancialPlatform>, clock: Arc<dyn Clock>) -> Self {
         Self {
             mutable_state: Arc::new(Mutex::new(Default::default())),
@@ -43,7 +42,7 @@ impl AssetAnalyzer {
     }
 
     async fn refresh_bars_if_needed(&self, assets: &Vec<AssetSymbol>) -> Result<(), GreedError> {
-        let now = self.clock.now().with_timezone(&Local);
+        let now = self.clock.now();
         let should_fetch = self.mutable_state.lock().unwrap().should_fetch(now);
         if should_fetch {
             let fetch_result = self.fetch_bars(assets).await?;
@@ -95,6 +94,40 @@ mod test {
 
         assert!(after_first > 0);
         assert_eq!(after_same_day, after_first);
+        assert_eq!(platform.bar_requests().len(), after_first * 2);
+    }
+
+    #[tokio::test]
+    async fn keeps_cached_bars_for_the_whole_utc_day() {
+        let platform = Arc::new(MockPlatform::new());
+        let clock = Arc::new(SimulatedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 5, 0, 1, 0).unwrap(),
+        ));
+        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock.clone());
+        let assets = vec![AssetSymbol::new("VTI")];
+
+        analyzer.analyze_bars(&assets).await.unwrap();
+        let after_first = platform.bar_requests().len();
+        clock.set(Utc.with_ymd_and_hms(2026, 1, 5, 23, 59, 0).unwrap());
+        analyzer.analyze_bars(&assets).await.unwrap();
+
+        assert_eq!(platform.bar_requests().len(), after_first);
+    }
+
+    #[tokio::test]
+    async fn refetches_bars_just_after_utc_midnight() {
+        let platform = Arc::new(MockPlatform::new());
+        let clock = Arc::new(SimulatedClock::new(
+            Utc.with_ymd_and_hms(2026, 1, 5, 23, 59, 0).unwrap(),
+        ));
+        let analyzer = AssetAnalyzer::with_clock(platform.clone(), clock.clone());
+        let assets = vec![AssetSymbol::new("VTI")];
+
+        analyzer.analyze_bars(&assets).await.unwrap();
+        let after_first = platform.bar_requests().len();
+        clock.advance(Duration::minutes(2));
+        analyzer.analyze_bars(&assets).await.unwrap();
+
         assert_eq!(platform.bar_requests().len(), after_first * 2);
     }
 
