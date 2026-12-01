@@ -432,7 +432,7 @@ impl FinancialPlatform for BacktestPlatform {
                 let price = self.mark_price(symbol);
                 Position {
                     average_entry_price: holding.average_cost,
-                    cost_basis: Num::from_f64(holding.average_cost * holding.quantity),
+                    cost_basis: holding.cost_basis.clone(),
                     current_price: price,
                     market_value: price.map(|p| p * holding.quantity),
                     quantity: holding.quantity,
