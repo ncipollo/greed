@@ -4,7 +4,7 @@ use log::LevelFilter;
 use simplelog::{ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode};
 use std::sync::Arc;
 
-use greed::backfill::backfill;
+use greed::backfill::{backfill, BackfillOutcome};
 use greed::backtest;
 use greed::error::GreedError;
 use greed::history_range::HistoryRange;
@@ -102,6 +102,10 @@ async fn async_main(log_config: Config) {
                 .await
                 .expect("backfill failed");
             println!("{report}");
+            // The other windows were saved; still tell scripts the data is incomplete.
+            if matches!(&report, BackfillOutcome::Fetched(r) if r.failed_windows() > 0) {
+                std::process::exit(1);
+            }
         }
         Command::Backtest(args) => {
             setup_logging(log_config, backtest_log_level(args.verbose));
