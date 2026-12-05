@@ -26,6 +26,18 @@ export SIMULATED_APCA_API_KEY_ID='<paper_key_id>'
 export SIMULATED_APCA_API_SECRET_KEY='<paper_secret_key>'
 ```
 
+# Installing
+
+From a checkout of this repository:
+
+```bash
+cargo install --path . --locked
+```
+
+Keep `--locked`: it builds with the dependency versions in `Cargo.lock`, including the DuckDB version
+that reads and writes your `greed.duckdb` files. A database created by a newer DuckDB can't be opened
+by an older build.
+
 # Running Greed 🚀
 
 To run Greed in a simulated environment, you can use the following command:
