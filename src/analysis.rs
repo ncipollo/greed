@@ -26,7 +26,7 @@ impl AssetAnalyzer {
         Self::with_cache(platform, Arc::new(SystemClock), Default::default())
     }
 
-    /// Bars come from `cache`, which refetches them once per UTC day as seen by `clock`.
+    /// Bars come from `cache`, which refreshes them every six hours as seen by `clock`.
     pub fn with_cache(
         platform: Arc<dyn FinancialPlatform>,
         clock: Arc<dyn Clock>,
