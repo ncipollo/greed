@@ -44,6 +44,12 @@ HOW IT WORKS
   Running the same backfill again fetches little or nothing: only that newest
   stretch and any gaps are requested.
 
+FAILURES
+  A window that can't be fetched doesn't stop the backfill: it is logged, the
+  remaining windows are still fetched, and the summary lists what failed. The
+  command then exits with status 1. Failed windows are not marked covered, so
+  running the same backfill again requests them. Database errors do stop it.
+
 OUTPUT
   Progress (the plan, one line per month, and with -v every chunk) goes to
   STDERR. The final summary (symbols, bars inserted, requests made, elapsed

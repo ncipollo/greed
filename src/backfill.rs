@@ -4,7 +4,7 @@ mod report;
 mod target;
 
 pub use coverage::{BackfillPlan, CoverageChecker};
-pub use report::{BackfillReport, SymbolReport};
+pub use report::{BackfillReport, FailedWindow, SymbolReport};
 pub(crate) use target::target_from_config;
 pub use target::BackfillTarget;
 
@@ -19,11 +19,13 @@ use crate::platform;
 use crate::platform::args::PlatformArgs;
 use crate::platform::bar::bar_request::BarRequest;
 use crate::platform::bar::time_frame::TimeFrame;
+use crate::platform::bars::Bars;
 use crate::platform::FinancialPlatform;
 use crate::progress::{ChunkProgress, MonthDetail, MonthProgress, Phase, Progress, SymbolPlan};
 use crate::time_range::TimeRangeSpec;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use itertools::Itertools;
+use log::warn;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -130,6 +132,9 @@ impl Backfiller {
         self
     }
 
+    /// A window the platform can't deliver is recorded in the report and the rest are still
+    /// fetched. Database errors stop the backfill.
+    ///
     /// The schema must already exist (see `db::bootstrap_at`). Request pacing
     /// is the platform's job (see `FinancialPlatform::rate_limit`).
     pub async fn backfill(
@@ -160,7 +165,16 @@ impl Backfiller {
                 windows: windows.len(),
             });
             for window in &windows {
-                let (fetched, inserted) = self.backfill_window(symbol, window).await?;
+                let bars = match self.fetch_window(symbol, window).await {
+                    Ok(bars) => bars,
+                    Err(e) => {
+                        warn!("{}", window_error(symbol, window, &e));
+                        report.record_failure(window.clone(), e.to_string());
+                        continue;
+                    }
+                };
+                let fetched = bars.bars.len();
+                let inserted = self.save_window(symbol, window, &bars).await?;
                 report.record_window(fetched, inserted);
                 self.progress.chunk(ChunkProgress {
                     symbol: symbol.clone(),
@@ -204,29 +218,39 @@ impl Backfiller {
         ))
     }
 
-    async fn backfill_window(
+    async fn fetch_window(
         &self,
         symbol: &AssetSymbol,
         window: &Range<DateTime<Utc>>,
-    ) -> Result<(usize, usize), GreedError> {
-        let timeframe = TimeFrame::OneMinute;
-        let bars = self
-            .platform
+    ) -> Result<Bars, GreedError> {
+        self.platform
             .bars(BarRequest {
                 symbol: symbol.clone(),
                 limit: None,
                 start: window.start,
                 end: window.end,
-                timeframe: timeframe.clone(),
+                timeframe: TimeFrame::OneMinute,
             })
             .await
-            .map_err(|e| window_error(symbol, window, &e))?;
+    }
+
+    /// Returns how many of the bars were new.
+    async fn save_window(
+        &self,
+        symbol: &AssetSymbol,
+        window: &Range<DateTime<Utc>>,
+        bars: &Bars,
+    ) -> Result<usize, GreedError> {
         // The network call is done, so the write lock is held only for this insert.
         let mut connection = db::open_for_write_with_retry(&self.db_path).await?;
-        let inserted =
-            stock_bars::insert_chunk(&mut connection, symbol, &timeframe, window, &bars.bars)
-                .map_err(|e| window_error(symbol, window, &e))?;
-        Ok((bars.bars.len(), inserted))
+        stock_bars::insert_chunk(
+            &mut connection,
+            symbol,
+            &TimeFrame::OneMinute,
+            window,
+            &bars.bars,
+        )
+        .map_err(|e| window_error(symbol, window, &e))
     }
 }
 
@@ -270,7 +294,6 @@ mod test {
     use super::*;
     use crate::db::bootstrap_at;
     use crate::platform::bar::Bar;
-    use crate::platform::bars::Bars;
     use crate::platform::MockPlatform;
     use chrono::TimeZone;
     use duckdb::Connection;
@@ -585,7 +608,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_failed_window_stops_the_run_but_keeps_earlier_windows() {
+    async fn a_failed_window_is_reported_and_the_rest_are_still_fetched() {
         let path = temp_db();
         let platform = Arc::new(MockPlatform::new().with_bars_results(vec![
             Ok(bars_at(&[at(2026, 1, 20, 14)])),
@@ -593,16 +616,18 @@ mod test {
         ]));
         let backfiller = Backfiller::new(platform.clone(), path.clone());
 
-        let result = backfiller
+        let report = backfiller
             .backfill(&vti(), at(2026, 1, 15, 0)..at(2026, 3, 10, 0))
-            .await;
+            .await
+            .expect("a failed window shouldn't fail the backfill");
 
-        let error = result.expect_err("second window should fail").to_string();
-        assert!(error.contains("VTI"), "{error}");
-        assert!(error.contains("api exploded"), "{error}");
-        assert_eq!(platform.bar_requests().len(), 2);
+        let failures = &report.symbols[0].failures;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].window, at(2026, 2, 1, 0)..at(2026, 3, 1, 0));
+        assert!(failures[0].error.contains("api exploded"));
+        assert_eq!(platform.bar_requests().len(), 3);
         assert_eq!(count(&path, "stock_bars"), 1);
-        assert_eq!(count(&path, "backfill_coverage"), 1);
+        assert_eq!(count(&path, "backfill_coverage"), 2);
         std::fs::remove_file(&path).ok();
     }
 

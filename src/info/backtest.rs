@@ -43,6 +43,8 @@ HOW IT RUNS
      account unless -s is given (the same gap-only fetch as `greed backfill`;
      see `greed info backfill`). If the data is already stored, no platform
      is created and no network is used.
+     If some windows can't be fetched, the others are still saved and the
+     backtest stops, listing them; run it again to fetch only those.
   2. Simulation: the bars are loaded into memory and a simulated clock steps
      through the range at the config's interval, running every strategy once
      per step.

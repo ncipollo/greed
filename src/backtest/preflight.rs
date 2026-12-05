@@ -39,10 +39,19 @@ where
     // Create the file and schema up front; each chunk then holds the write lock only briefly.
     db::bootstrap_at_with_retry(db_path).await?;
     let platform = make_platform()?;
-    Backfiller::new(platform, db_path.to_path_buf())
+    let report = Backfiller::new(platform, db_path.to_path_buf())
         .with_progress(progress.clone())
         .backfill(symbols, needed.clone())
         .await?;
+    // Simulating over a hole would give misleading results, so don't.
+    if report.failed_windows() > 0 {
+        return Err(GreedError::new(&format!(
+            "{} window(s) couldn't be backfilled; the rest were saved, so running again \
+             fetches only these:\n  {}",
+            report.failed_windows(),
+            report.failure_lines().join("\n  ")
+        )));
+    }
     Ok(needed)
 }
 
@@ -138,6 +147,31 @@ mod test {
         )
         .await;
         assert!(again.is_ok());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn a_failed_window_stops_the_backtest_after_saving_the_rest() {
+        let path = temp_db();
+        let platform = Arc::new(
+            MockPlatform::new().with_bars_results(vec![Err("connection dropped".to_string())]),
+        );
+        let simulated = at(10, 0)..at(12, 0);
+
+        let for_factory = platform.clone();
+        let error = ensure_data(
+            &path,
+            &vti(),
+            &simulated,
+            now(),
+            move || Ok(for_factory as Arc<dyn FinancialPlatform>),
+            &Progress::quiet(),
+        )
+        .await
+        .expect_err("missing data should stop the backtest");
+
+        assert!(error.to_string().contains("connection dropped"), "{error}");
+        assert!(platform.bar_requests().len() > 1);
         std::fs::remove_file(&path).ok();
     }
 
