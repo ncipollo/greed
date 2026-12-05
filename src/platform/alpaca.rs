@@ -97,8 +97,11 @@ impl AlpacaPlatform {
 #[async_trait]
 impl FinancialPlatform for AlpacaPlatform {
     async fn account(&self) -> Result<Account, GreedError> {
-        self.limiter.acquire().await;
-        let alpaca_account = self.client.issue::<account::Get>(&()).await?;
+        let alpaca_account = retry::with_backoff(retry::is_transport_error, || async {
+            self.limiter.acquire().await;
+            self.client.issue::<account::Get>(&()).await
+        })
+        .await?;
         Ok(alpaca_account.into())
     }
 
@@ -109,7 +112,7 @@ impl FinancialPlatform for AlpacaPlatform {
             let mut page_request = alpaca_request.clone();
             page_request.page_token = page;
 
-            let response = retry::on_rate_limit(is_rate_limited, || async {
+            let response = retry::with_backoff(is_retryable_bars_error, || async {
                 self.limiter.acquire().await;
                 self.client.issue::<bars::List>(&page_request).await
             })
@@ -134,14 +137,18 @@ impl FinancialPlatform for AlpacaPlatform {
         }
         .init(symbol_strings);
 
-        self.limiter.acquire().await;
-        let result = self.client.issue::<last_quotes::Get>(&latest_req).await?;
+        let result = retry::with_backoff(retry::is_transport_error, || async {
+            self.limiter.acquire().await;
+            self.client.issue::<last_quotes::Get>(&latest_req).await
+        })
+        .await?;
         let quotes: Vec<Quote> = result.into_iter().map(|q| q.into()).collect();
         let valid_quotes = self.replace_invalid_quotes(quotes).await;
         Ok(valid_quotes)
     }
 
     async fn place_order(&self, order_request: OrderRequest) -> Result<Order, GreedError> {
+        // Not retried: a request that failed in transit may still have placed the order.
         self.limiter.acquire().await;
         let order_req: CreateReq = order_request.into();
         let order = self.client.issue::<order::Create>(&order_req).await?;
@@ -149,30 +156,39 @@ impl FinancialPlatform for AlpacaPlatform {
     }
 
     async fn positions(&self) -> Result<Vec<Position>, GreedError> {
-        self.limiter.acquire().await;
-        let alpaca_positions = self.client.issue::<positions::List>(&()).await?;
+        let alpaca_positions = retry::with_backoff(retry::is_transport_error, || async {
+            self.limiter.acquire().await;
+            self.client.issue::<positions::List>(&()).await
+        })
+        .await?;
         let positions: Vec<Position> = alpaca_positions.into_iter().map_into().collect();
         Ok(positions)
     }
 
     async fn open_orders(&self) -> Result<Vec<Order>, GreedError> {
-        self.limiter.acquire().await;
         let orders_req = orders::ListReq {
             status: Status::Open,
             ..ListReq::default()
         };
-        let alpaca_orders = self.client.issue::<orders::List>(&orders_req).await?;
+        let alpaca_orders = retry::with_backoff(retry::is_transport_error, || async {
+            self.limiter.acquire().await;
+            self.client.issue::<orders::List>(&orders_req).await
+        })
+        .await?;
         let orders: Vec<Order> = alpaca_orders.into_iter().map_into().collect();
         Ok(orders)
     }
 
     async fn recent_orders(&self) -> Result<Vec<Order>, GreedError> {
-        self.limiter.acquire().await;
         let orders_req = orders::ListReq {
             status: Status::All,
             ..ListReq::default()
         };
-        let alpaca_orders = self.client.issue::<orders::List>(&orders_req).await?;
+        let alpaca_orders = retry::with_backoff(retry::is_transport_error, || async {
+            self.limiter.acquire().await;
+            self.client.issue::<orders::List>(&orders_req).await
+        })
+        .await?;
         let orders: Vec<Order> = alpaca_orders.into_iter().map_into().collect();
         Ok(orders)
     }
@@ -189,6 +205,10 @@ fn rate_limit_for(args: &PlatformArgs) -> Result<RateLimit, GreedError> {
     )
 }
 
+fn is_retryable_bars_error(error: &apca::RequestError<bars::ListError>) -> bool {
+    is_rate_limited(error) || retry::is_transport_error(error)
+}
+
 fn is_rate_limited(error: &apca::RequestError<bars::ListError>) -> bool {
     matches!(
         error,
@@ -199,6 +219,45 @@ fn is_rate_limited(error: &apca::RequestError<bars::ListError>) -> bool {
 #[cfg(test)]
 mod test {
     use super::*;
+    use apca::ApiInfo;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// A server that hangs up on the first request without answering, which is
+    /// what hyper reports as `IncompleteMessage`, then answers `[]`.
+    async fn flaky_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        tokio::spawn(async move {
+            let mut request = [0; 4096];
+            let (mut first, _) = listener.accept().await.expect("accept");
+            let _read = first.read(&mut request).await.expect("read");
+            drop(first);
+            let (mut second, _) = listener.accept().await.expect("accept");
+            let _read = second.read(&mut request).await.expect("read");
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n[]")
+                .await
+                .expect("write");
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn reads_survive_a_dropped_connection() {
+        let api_info =
+            ApiInfo::from_parts(flaky_server().await, "key", "secret").expect("api info");
+        let rate_limit = RateLimit::per_minute(10_000).expect("valid limit");
+        let platform = AlpacaPlatform {
+            client: Client::new(api_info),
+            rate_limit,
+            limiter: RateLimiter::new(rate_limit),
+        };
+
+        let positions = platform.positions().await.expect("retried request");
+
+        assert!(positions.is_empty());
+    }
 
     #[test]
     fn rate_limit_defaults_to_the_free_tier() {
@@ -226,7 +285,7 @@ mod test {
     }
 
     #[test]
-    fn only_rate_limit_errors_are_retried() {
+    fn only_rate_limit_errors_count_as_rate_limited() {
         let rate_limited =
             apca::RequestError::Endpoint(bars::ListError::RateLimitExceeded(Ok(apca::ApiError {
                 message: String::new(),
