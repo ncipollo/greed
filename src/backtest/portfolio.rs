@@ -1,6 +1,8 @@
 use crate::asset::AssetSymbol;
 use crate::error::GreedError;
+use crate::num::NumFromFloat;
 use crate::platform::order::Order;
+use num_decimal::Num;
 use std::collections::HashMap;
 
 /// Shares of one symbol and what they cost on average.
@@ -8,6 +10,15 @@ use std::collections::HashMap;
 pub struct Holding {
     pub quantity: f64,
     pub average_cost: f64,
+    /// `average_cost * quantity` as a `Num`. Stored because the conversion is slow and positions
+    /// are read on every tick; `update_cost_basis` keeps it current.
+    pub cost_basis: Num,
+}
+
+impl Holding {
+    fn update_cost_basis(&mut self) {
+        self.cost_basis = Num::from_f64(self.average_cost * self.quantity);
+    }
 }
 
 /// The simulated account: cash, holdings and every order filled so far.
@@ -74,10 +85,12 @@ impl Portfolio {
         let holding = self.holdings.entry(symbol.clone()).or_insert(Holding {
             quantity: 0.0,
             average_cost: 0.0,
+            cost_basis: Num::default(),
         });
         let total_cost = holding.average_cost * holding.quantity + quantity * price;
         holding.quantity += quantity;
         holding.average_cost = total_cost / holding.quantity;
+        holding.update_cost_basis();
         Ok(())
     }
 
@@ -107,6 +120,8 @@ impl Portfolio {
             holding.quantity -= quantity;
             if holding.quantity <= QUANTITY_TOLERANCE {
                 self.holdings.remove(symbol);
+            } else {
+                holding.update_cost_basis();
             }
         }
         Ok(())
@@ -176,7 +191,8 @@ mod test {
             portfolio.holding(&vti()),
             Some(&Holding {
                 quantity: 2.0,
-                average_cost: 100.0
+                average_cost: 100.0,
+                cost_basis: Num::from_f64(200.0)
             })
         );
     }
@@ -192,6 +208,21 @@ mod test {
         assert_eq!(holding.quantity, 4.0);
         assert_eq!(holding.average_cost, 150.0);
         assert_eq!(portfolio.cash(), 400.0);
+    }
+
+    #[test]
+    fn cost_basis_follows_buys_and_partial_sales() {
+        let mut portfolio = Portfolio::new(1000.0);
+        let cost_basis = |p: &Portfolio| p.holding(&vti()).unwrap().cost_basis.clone();
+
+        portfolio.buy(&vti(), 2.0, 100.0, 0.0).unwrap();
+        assert_eq!(cost_basis(&portfolio), Num::from_f64(200.0));
+
+        portfolio.buy(&vti(), 2.0, 200.0, 0.0).unwrap();
+        assert_eq!(cost_basis(&portfolio), Num::from_f64(600.0));
+
+        portfolio.sell(&vti(), 1.0, 300.0, 0.0).unwrap();
+        assert_eq!(cost_basis(&portfolio), Num::from_f64(450.0));
     }
 
     #[test]
