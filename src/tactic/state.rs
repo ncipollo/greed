@@ -1,7 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use crate::analysis::result::BarsResult;
+use crate::analysis::AnalysisBySymbol;
 use crate::asset::AssetSymbol;
 use crate::config::strategy::StrategyProperties;
 use crate::platform::account::Account;
@@ -12,7 +11,7 @@ use crate::platform::quote::Quote;
 #[derive(Default, PartialEq)]
 pub struct TacticState {
     pub account: Account,
-    pub bar_analysis: Arc<HashMap<AssetSymbol, BarsResult>>,
+    pub bar_analysis: AnalysisBySymbol,
     pub open_orders: HashMap<AssetSymbol, Vec<Order>>,
     pub positions: HashMap<AssetSymbol, Position>,
     pub quotes: HashMap<AssetSymbol, Quote>,
@@ -23,7 +22,7 @@ pub struct TacticState {
 impl TacticState {
     pub fn new(
         account: Account,
-        bar_analysis: Arc<HashMap<AssetSymbol, BarsResult>>,
+        bar_analysis: AnalysisBySymbol,
         open_orders: HashMap<AssetSymbol, Vec<Order>>,
         positions: HashMap<AssetSymbol, Position>,
         quotes: HashMap<AssetSymbol, Quote>,
@@ -54,12 +53,22 @@ impl TacticState {
 
     #[cfg(test)]
     pub fn fixture() -> Self {
+        use crate::analysis::cache::BarAnalysis;
+        use crate::analysis::result::BarsResult;
+        use std::sync::Arc;
+
         let spy = AssetSymbol::new("SPY");
         let vti = AssetSymbol::new("VTI");
 
         let bar_analysis = HashMap::from([
-            (spy.clone(), BarsResult::fixture(spy.clone())),
-            (vti.clone(), BarsResult::fixture(vti.clone())),
+            (
+                spy.clone(),
+                Arc::new(BarAnalysis::new(BarsResult::fixture(spy.clone()))),
+            ),
+            (
+                vti.clone(),
+                Arc::new(BarAnalysis::new(BarsResult::fixture(vti.clone()))),
+            ),
         ]);
         let open_orders = HashMap::from([
             (spy.clone(), vec![Order::fixture(spy.clone())]),

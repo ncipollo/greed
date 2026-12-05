@@ -400,10 +400,10 @@ pub async fn analyze_stocks(
     let analyzer = AssetAnalyzer::new(platform);
     let bars_by_symbol = analyzer.analyze_bars(assets).await?;
     for symbol in assets {
-        let bars = bars_by_symbol
+        let analysis = bars_by_symbol
             .get(symbol)
             .ok_or(GreedError::new("missing bars"))?;
-        println!("{}", bars)
+        println!("{}", analysis.bars)
     }
     Ok(())
 }

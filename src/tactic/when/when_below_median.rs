@@ -1,8 +1,6 @@
-use crate::analysis::result::BarsResult;
 use crate::bool::BooleanWhen;
 use crate::config::tactic::median::MedianPeriod;
 use crate::float::PercentOps;
-use crate::platform::bars::Bars;
 use crate::tactic::r#for::ForResult;
 use crate::tactic::state::TacticState;
 use crate::tactic::target::TargetAsset;
@@ -24,28 +22,6 @@ impl WhenBelowMedianRule {
     }
 
     fn is_below_median(&self, state: &TacticState, target_asset: &TargetAsset) -> bool {
-        match self.median_period {
-            MedianPeriod::Day => self.is_below_median_for_func(state, target_asset, |analysis| {
-                &analysis.last_trading_day
-            }),
-            MedianPeriod::Week => {
-                self.is_below_median_for_func(state, target_asset, |analysis| &analysis.seven_day)
-            }
-            MedianPeriod::Month => {
-                self.is_below_median_for_func(state, target_asset, |analysis| &analysis.thirty_day)
-            }
-        }
-    }
-
-    fn is_below_median_for_func<F>(
-        &self,
-        state: &TacticState,
-        target_asset: &TargetAsset,
-        func: F,
-    ) -> bool
-    where
-        F: Fn(&BarsResult) -> &Bars,
-    {
         if self.is_state_valid(state, target_asset) {
             warn!(
                 "when_below_median: state was not valid for: {}",
@@ -64,8 +40,8 @@ impl WhenBelowMedianRule {
         }
 
         let analysis = &state.bar_analysis[&target_asset.symbol];
-        let median = func(analysis).average_median();
-        median
+        analysis
+            .median(&self.median_period)
             .filter(Self::is_median_valid)
             .map(|m| {
                 let difference_percent = quote.clone().ask_price.percent_below(m);
@@ -110,7 +86,10 @@ impl WhenRule for WhenBelowMedianRule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis::cache::BarAnalysis;
+    use crate::analysis::result::BarsResult;
     use crate::asset::AssetSymbol;
+    use crate::platform::bars::Bars;
     use crate::platform::quote::Quote;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -184,7 +163,10 @@ mod tests {
             ..Default::default()
         };
         let state = TacticState {
-            bar_analysis: Arc::new(HashMap::from([(spy.clone(), bar_result)])),
+            bar_analysis: Arc::new(HashMap::from([(
+                spy.clone(),
+                Arc::new(BarAnalysis::new(bar_result)),
+            )])),
             ..TacticState::fixture()
         };
         let rule = WhenBelowMedianRule::boxed(10.0, MedianPeriod::Day);
@@ -208,7 +190,10 @@ mod tests {
             ..Default::default()
         };
         let state = TacticState {
-            bar_analysis: Arc::new(HashMap::from([(spy.clone(), bar_result)])),
+            bar_analysis: Arc::new(HashMap::from([(
+                spy.clone(),
+                Arc::new(BarAnalysis::new(bar_result)),
+            )])),
             ..TacticState::fixture()
         };
         let rule = WhenBelowMedianRule::boxed(10.0, MedianPeriod::Day);
