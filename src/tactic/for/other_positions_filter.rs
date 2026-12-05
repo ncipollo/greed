@@ -1,15 +1,16 @@
 use crate::asset::AssetSymbol;
 use crate::tactic::state::TacticState;
+use itertools::Itertools;
 
+/// Held symbols no tactic is configured for, in symbol order. The order matters because buy
+/// rules hand out cash to targets one after another.
 pub fn filter_assets_not_in_config(state: &TacticState) -> Vec<AssetSymbol> {
-    // Get assets from current positions
-    let position_assets: Vec<AssetSymbol> = state.positions.keys().cloned().collect();
-
-    // Filter out those that exist in our configured assets (all_assets)
-    position_assets
-        .iter()
+    state
+        .positions
+        .keys()
         .filter(|asset| !state.all_assets.contains(*asset))
         .cloned()
+        .sorted()
         .collect()
 }
 
@@ -45,5 +46,25 @@ mod tests {
         // Create expected vector and assert
         let expected = vec![bond];
         assert_eq!(expected, result);
+    }
+
+    #[test]
+    fn other_positions_are_returned_in_symbol_order() {
+        let symbols = ["TSLA", "AAPL", "MSFT", "BOND", "ZM", "NVDA"];
+        let positions = symbols
+            .iter()
+            .map(|s| (AssetSymbol::new(s), Position::fixture(AssetSymbol::new(s))))
+            .collect();
+        let state = TacticState {
+            positions,
+            ..TacticState::default()
+        };
+
+        let result: Vec<String> = filter_assets_not_in_config(&state)
+            .into_iter()
+            .map(|s| s.symbol)
+            .collect();
+
+        assert_eq!(result, ["AAPL", "BOND", "MSFT", "NVDA", "TSLA", "ZM"]);
     }
 }

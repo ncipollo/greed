@@ -425,7 +425,7 @@ impl FinancialPlatform for BacktestPlatform {
 
     async fn positions(&self) -> Result<Vec<Position>, GreedError> {
         let portfolio = self.portfolio.lock().unwrap();
-        let mut positions: Vec<Position> = portfolio
+        let positions: Vec<Position> = portfolio
             .holdings()
             .iter()
             .map(|(symbol, holding)| {
@@ -451,7 +451,6 @@ impl FinancialPlatform for BacktestPlatform {
                 }
             })
             .collect();
-        positions.sort_by(|a, b| a.symbol.symbol.cmp(&b.symbol.symbol));
         Ok(positions)
     }
 
