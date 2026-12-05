@@ -128,12 +128,8 @@ impl TacticRunner {
         for order in &orders {
             info!("-- {}", order);
         }
-        let by_symbol = orders
-            .into_iter()
-            .chunk_by(|o| o.symbol.clone())
-            .into_iter()
-            .map(|(sym, group)| (sym, group.collect::<Vec<_>>()))
-            .collect::<HashMap<_, _>>();
+        // Groups every order for a symbol, wherever it is in the list.
+        let by_symbol = orders.into_iter().into_group_map_by(|o| o.symbol.clone());
         Ok(by_symbol)
     }
 
@@ -175,5 +171,36 @@ impl TacticRunner {
 
     fn symbols_string(symbols: &[AssetSymbol]) -> String {
         symbols.iter().map(|s| s.symbol.clone()).join(",")
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::clock::SystemClock;
+    use crate::platform::MockPlatform;
+
+    #[tokio::test]
+    async fn open_orders_are_all_kept_when_symbols_are_interleaved() {
+        let (vti, spy) = (AssetSymbol::new("VTI"), AssetSymbol::new("SPY"));
+        let platform = MockPlatform::new()
+            .with_open_orders(vec![
+                Order::fixture(vti.clone()),
+                Order::fixture(spy.clone()),
+                Order::fixture(vti.clone()),
+            ])
+            .arc();
+        let runner = TacticRunner::with_clock(
+            Default::default(),
+            platform,
+            Default::default(),
+            Arc::new(SystemClock),
+            Default::default(),
+        );
+
+        let orders = runner.fetch_open_orders().await.unwrap();
+
+        assert_eq!(orders[&vti].len(), 2);
+        assert_eq!(orders[&spy].len(), 1);
     }
 }

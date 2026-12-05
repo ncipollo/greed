@@ -26,6 +26,7 @@ use crate::platform::FinancialPlatform;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use num_decimal::Num;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -127,6 +128,26 @@ impl BacktestPlatform {
         self.market
             .latest_bar(symbol, self.clock.now())
             .map(|bar| bar.close)
+    }
+
+    /// Shares of each symbol that pending sell orders are going to take. A notional sell is
+    /// converted at the current price.
+    fn shares_pending_sale(&self) -> HashMap<AssetSymbol, f64> {
+        let mut shares = HashMap::new();
+        for pending in self.pending.lock().unwrap().iter() {
+            let request = &pending.request;
+            if request.side != OrderSide::Sell {
+                continue;
+            }
+            let quantity = match request.amount {
+                Amount::Quantity(quantity) => quantity,
+                Amount::Notional(notional) => self
+                    .mark_price(&request.symbol)
+                    .map_or(0.0, |price| notional / price),
+            };
+            *shares.entry(request.symbol.clone()).or_insert(0.0) += quantity;
+        }
+        shares
     }
 
     /// Checks an order can be placed now: a supported type and a current price to size it from.
@@ -424,6 +445,7 @@ impl FinancialPlatform for BacktestPlatform {
     }
 
     async fn positions(&self) -> Result<Vec<Position>, GreedError> {
+        let pending_sales = self.shares_pending_sale();
         let portfolio = self.portfolio.lock().unwrap();
         let positions: Vec<Position> = portfolio
             .holdings()
@@ -436,7 +458,10 @@ impl FinancialPlatform for BacktestPlatform {
                     current_price: price,
                     market_value: price.map(|p| p * holding.quantity),
                     quantity: holding.quantity,
-                    quantity_available: holding.quantity,
+                    // Like Alpaca, shares in open sell orders aren't available to sell again.
+                    quantity_available: (holding.quantity
+                        - pending_sales.get(symbol).copied().unwrap_or(0.0))
+                    .max(0.0),
                     side: Side::Long,
                     symbol: symbol.clone(),
                     unrealized_gain_total: price
@@ -993,5 +1018,105 @@ mod test {
         let (platform, _) = platform_at(at(5, 14, 30), 1000.0);
 
         assert!(platform.rate_limit().is_none());
+    }
+
+    /// A platform holding 4 shares of VTI at 14:31, with the next bar a minute away.
+    async fn holding_four() -> (BacktestPlatform, Arc<SimulatedClock>) {
+        let (platform, clock) = platform_at(at(5, 14, 30), 1000.0);
+        buy(&platform, 4.0).await;
+        clock.advance(Duration::minutes(1));
+        platform.fill_due_orders();
+        (platform, clock)
+    }
+
+    async fn sell(platform: &BacktestPlatform, amount: Amount) {
+        platform
+            .place_order(OrderRequest::market_order_sell(vti(), amount))
+            .await
+            .unwrap();
+    }
+
+    /// (held, available) for VTI.
+    async fn quantities(platform: &BacktestPlatform) -> (f64, f64) {
+        let positions = platform.positions().await.unwrap();
+        (positions[0].quantity, positions[0].quantity_available)
+    }
+
+    #[tokio::test]
+    async fn pending_sells_reduce_the_available_quantity() {
+        let (platform, _) = holding_four().await;
+
+        sell(&platform, Amount::Quantity(1.0)).await;
+        assert_eq!(quantities(&platform).await, (4.0, 3.0));
+
+        sell(&platform, Amount::Quantity(3.0)).await;
+        assert_eq!(quantities(&platform).await, (4.0, 0.0));
+    }
+
+    #[tokio::test]
+    async fn a_filled_sell_no_longer_reserves_shares() {
+        let (platform, clock) = holding_four().await;
+        sell(&platform, Amount::Quantity(1.0)).await;
+
+        clock.advance(Duration::minutes(1));
+        platform.fill_due_orders();
+
+        assert_eq!(quantities(&platform).await, (3.0, 3.0));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_sell_releases_its_shares() {
+        let (platform, clock) = holding_four().await;
+        sell(&platform, Amount::Quantity(10.0)).await;
+        // Never negative, however much is pending.
+        assert_eq!(quantities(&platform).await, (4.0, 0.0));
+
+        clock.advance(Duration::minutes(1));
+        platform.fill_due_orders();
+
+        assert_eq!(quantities(&platform).await, (4.0, 4.0));
+    }
+
+    #[tokio::test]
+    async fn pending_notional_sells_reserve_shares_at_the_current_price() {
+        let (platform, _) = holding_four().await;
+
+        // VTI is at $110, so this is two shares.
+        sell(&platform, Amount::Notional(220.0)).await;
+
+        assert_eq!(quantities(&platform).await, (4.0, 2.0));
+    }
+
+    #[tokio::test]
+    async fn a_sell_all_tactic_does_not_repeat_a_pending_sell() {
+        use crate::config::tactic::r#do::DoConfig;
+        use crate::config::tactic::r#for::ForConfig;
+        use crate::config::tactic::rule::RuleConfig;
+        use crate::config::tactic::when::WhenConfig;
+        use crate::config::tactic::TacticConfig;
+        use crate::tactic::TacticRunner;
+
+        let (platform, clock) = holding_four().await;
+        let platform = Arc::new(platform);
+        let config = TacticConfig {
+            sell: RuleConfig {
+                for_config: ForConfig::Stock { stock: vti() },
+                when_config: WhenConfig::Always { always: true },
+                do_config: DoConfig::SellAll { sell_all: true },
+            },
+            ..Default::default()
+        };
+        let runner = TacticRunner::with_clock(
+            config,
+            platform.clone(),
+            Default::default(),
+            clock,
+            Default::default(),
+        );
+
+        runner.run(&[vti()]).await.unwrap();
+        runner.run(&[vti()]).await.unwrap();
+
+        assert_eq!(platform.open_orders().await.unwrap().len(), 1);
     }
 }
