@@ -3,7 +3,7 @@ use crate::error::GreedError;
 use crate::num::NumFromFloat;
 use crate::platform::order::Order;
 use num_decimal::Num;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Shares of one symbol and what they cost on average.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +26,9 @@ impl Holding {
 #[derive(Debug)]
 pub struct Portfolio {
     cash: f64,
-    holdings: HashMap<AssetSymbol, Holding>,
+    /// Ordered, so that summing equity adds in the same order on every run. Floating point
+    /// results depend on that order, and order sizes depend on equity.
+    holdings: BTreeMap<AssetSymbol, Holding>,
     orders: Vec<Order>,
 }
 
@@ -34,7 +36,7 @@ impl Portfolio {
     pub fn new(starting_cash: f64) -> Self {
         Self {
             cash: starting_cash,
-            holdings: HashMap::new(),
+            holdings: BTreeMap::new(),
             orders: Vec::new(),
         }
     }
@@ -43,7 +45,7 @@ impl Portfolio {
         self.cash
     }
 
-    pub fn holdings(&self) -> &HashMap<AssetSymbol, Holding> {
+    pub fn holdings(&self) -> &BTreeMap<AssetSymbol, Holding> {
         &self.holdings
     }
 
@@ -223,6 +225,24 @@ mod test {
 
         portfolio.sell(&vti(), 1.0, 300.0, 0.0).unwrap();
         assert_eq!(cost_basis(&portfolio), Num::from_f64(450.0));
+    }
+
+    #[test]
+    fn holdings_are_listed_in_symbol_order() {
+        let mut portfolio = Portfolio::new(1000.0);
+        for symbol in ["TSLA", "AAPL", "MSFT", "BOND", "ZM", "NVDA"] {
+            portfolio
+                .buy(&AssetSymbol::new(symbol), 1.0, 10.0, 0.0)
+                .unwrap();
+        }
+
+        let symbols: Vec<&str> = portfolio
+            .holdings()
+            .keys()
+            .map(|s| s.symbol.as_str())
+            .collect();
+
+        assert_eq!(symbols, ["AAPL", "BOND", "MSFT", "NVDA", "TSLA", "ZM"]);
     }
 
     #[test]
