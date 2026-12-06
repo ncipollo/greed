@@ -30,6 +30,10 @@ pub struct BacktestArgs {
     /// `.json`, `.toml` or `.html` (a self-contained page you can open offline).
     #[arg(long, value_name = "PATH", value_parser = parse_trace_path)]
     pub trace: Option<PathBuf>,
+    /// Simulate over the bars already in the database without fetching any. Missing data is
+    /// warned about, not backfilled.
+    #[arg(long)]
+    pub no_backfill: bool,
     /// Turn logging on and show every simulated interval. Without it nothing is logged. Progress is
     /// printed to stderr; the final result goes to stdout.
     #[arg(short = 'v', long)]
@@ -56,6 +60,7 @@ impl From<BacktestArgs> for BacktestOptions {
             is_simulated: value.is_simulated,
             db_path: value.db_path,
             trace: value.trace,
+            no_backfill: value.no_backfill,
         }
     }
 }
@@ -125,6 +130,17 @@ mod test {
         assert!(!live.is_simulated);
         assert!(short.is_simulated);
         assert!(long.is_simulated);
+    }
+
+    #[test]
+    fn no_backfill_defaults_to_false_and_parses() {
+        let default: BacktestOptions = parse(&["greed.toml"]).expect("parse").into();
+        let set: BacktestOptions = parse(&["greed.toml", "--no-backfill"])
+            .expect("parse")
+            .into();
+
+        assert!(!default.no_backfill);
+        assert!(set.no_backfill);
     }
 
     #[test]

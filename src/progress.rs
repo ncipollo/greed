@@ -83,6 +83,7 @@ pub trait ProgressReporter: Send + Sync {
     fn month_done(&self, _month: MonthProgress) {}
     fn chunk(&self, _chunk: ChunkProgress) {}
     fn tick(&self, _tick: TickProgress) {}
+    fn warning(&self, _message: String) {}
 }
 
 /// Ignores everything.
@@ -99,6 +100,7 @@ pub enum Event {
     Month(MonthProgress),
     Chunk(ChunkProgress),
     Tick(TickProgress),
+    Warning(String),
 }
 
 /// Remembers events so tests can assert on the sequence.
@@ -132,6 +134,9 @@ impl ProgressReporter for RecordingReporter {
     }
     fn tick(&self, tick: TickProgress) {
         self.push(Event::Tick(tick));
+    }
+    fn warning(&self, message: String) {
+        self.push(Event::Warning(message));
     }
 }
 
@@ -182,6 +187,11 @@ impl Progress {
         }
     }
 
+    /// Something the user should see even when not verbose, such as incomplete data.
+    pub fn warning(&self, message: impl Into<String>) {
+        self.reporter.warning(message.into());
+    }
+
     /// Only sent when verbose.
     pub fn tick(&self, tick: TickProgress) {
         if self.verbose {
@@ -220,6 +230,18 @@ mod test {
 
         assert_eq!(quiet_events.events(), vec![Event::Phase(Phase::Simulating)]);
         assert_eq!(loud_events.events(), vec![Event::Tick(tick())]);
+    }
+
+    #[test]
+    fn warnings_are_sent_even_when_not_verbose() {
+        let (quiet, events) = Progress::recording(false);
+
+        quiet.warning("data is incomplete");
+
+        assert_eq!(
+            events.events(),
+            vec![Event::Warning("data is incomplete".to_string())]
+        );
     }
 
     #[test]

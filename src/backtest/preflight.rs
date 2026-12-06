@@ -11,6 +11,47 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+/// The range the simulation reads: the simulated range plus the look-back the tactics' bar
+/// requests reach into before it, clamped to what exists as of `now`.
+pub(crate) fn needed_range(
+    simulated: &Range<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Range<DateTime<Utc>>, GreedError> {
+    let lookback = Duration::days(MAX_LOOKBACK_DAYS);
+    available_range((simulated.start - lookback)..simulated.end, now)
+}
+
+/// The `--no-backfill` counterpart of [`ensure_data`]: checks coverage but never fetches or
+/// writes, and builds no platform. Gaps are warned about (always, not just when verbose) and the
+/// backtest carries on over whatever is stored. Returns the range to load.
+pub(crate) async fn check_stored_data(
+    db_path: &Path,
+    symbols: &[AssetSymbol],
+    simulated: &Range<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    progress: &Progress,
+) -> Result<Range<DateTime<Utc>>, GreedError> {
+    progress.phase(Phase::CheckingCoverage);
+    let needed = needed_range(simulated, now)?;
+    let plan =
+        CoverageChecker::plan(db_path, symbols, &TimeFrame::OneMinute, needed.clone()).await?;
+    for symbol in symbols {
+        let gaps = plan.gaps_for(symbol);
+        if gaps.is_empty() {
+            continue;
+        }
+        let missing: Duration = gaps.iter().map(|g| g.end - g.start).sum();
+        progress.warning(format!(
+            "{} is missing {} minutes in {} window(s); simulating over the stored bars only \
+             (--no-backfill)",
+            symbol.symbol,
+            missing.num_minutes(),
+            gaps.len()
+        ));
+    }
+    Ok(needed)
+}
+
 /// Makes sure the database holds minute bars for everything the simulation will read: the
 /// simulated range plus the look-back the tactics' bar requests reach into before it.
 ///
@@ -29,8 +70,7 @@ where
     F: FnOnce() -> Result<Arc<dyn FinancialPlatform>, GreedError>,
 {
     progress.phase(Phase::CheckingCoverage);
-    let lookback = Duration::days(MAX_LOOKBACK_DAYS);
-    let needed = available_range((simulated.start - lookback)..simulated.end, now)?;
+    let needed = needed_range(simulated, now)?;
     let plan =
         CoverageChecker::plan(db_path, symbols, &TimeFrame::OneMinute, needed.clone()).await?;
     if plan.is_complete() {
@@ -92,6 +132,75 @@ mod test {
             &[],
         )
         .unwrap();
+    }
+
+    fn warnings(recorder: &crate::progress::RecordingReporter) -> Vec<String> {
+        recorder
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                crate::progress::Event::Warning(m) => Some(m),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn stored_data_check_is_quiet_when_coverage_is_complete() {
+        let path = temp_db();
+        let simulated = at(10, 0)..at(12, 0);
+        mark_covered(
+            &path,
+            &(at(10, 0) - Duration::days(MAX_LOOKBACK_DAYS)..at(12, 0)),
+        );
+        let (progress, recorder) = Progress::recording(false);
+
+        let needed = check_stored_data(&path, &vti(), &simulated, now(), &progress)
+            .await
+            .unwrap();
+
+        assert_eq!(needed.end, at(12, 0));
+        assert!(warnings(&recorder).is_empty());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn stored_data_check_warns_about_gaps_without_writing() {
+        let path = temp_db();
+        let simulated = at(10, 0)..at(12, 0);
+        let (progress, recorder) = Progress::recording(false);
+
+        check_stored_data(&path, &vti(), &simulated, now(), &progress)
+            .await
+            .unwrap();
+
+        let warnings = warnings(&recorder);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("VTI"), "{warnings:?}");
+        let plan = CoverageChecker::plan(
+            &path,
+            &vti(),
+            &TimeFrame::OneMinute,
+            needed_range(&simulated, now()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(!plan.is_complete(), "nothing should have been written");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn stored_data_check_does_not_create_a_missing_database() {
+        let path = std::env::temp_dir().join(format!("greed_absent_{}.duckdb", Uuid::new_v4()));
+        let simulated = at(10, 0)..at(12, 0);
+        let (progress, recorder) = Progress::recording(false);
+
+        check_stored_data(&path, &vti(), &simulated, now(), &progress)
+            .await
+            .unwrap();
+
+        assert!(!path.exists());
+        assert_eq!(warnings(&recorder).len(), 1);
     }
 
     #[tokio::test]
