@@ -1,6 +1,7 @@
 mod analyze;
 mod history;
 mod init;
+mod jobs;
 mod orders;
 mod ping;
 mod quote;
@@ -14,6 +15,7 @@ pub use history::{
     status_history_handler,
 };
 pub use init::init_handler;
+pub use jobs::job_handler;
 pub use orders::orders_handler;
 pub use ping::ping_handler;
 pub use quote::quote_handler;
