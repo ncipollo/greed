@@ -5,7 +5,9 @@
 //! 1. **No network during simulation.** The only code that may build a live platform is the
 //!    preflight backfill ([`preflight::ensure_data`]), which does so through a closure and drops it
 //!    before returning. [`simulate`] takes a [`PreparedBacktest`] whose platform is the concrete
-//!    [`BacktestPlatform`], so a live platform can't be passed in.
+//!    [`BacktestPlatform`], so a live platform can't be passed in. With `no_backfill` even the
+//!    preflight is skipped: coverage is only checked ([`preflight::check_stored_data`]), so
+//!    nothing touches the network or writes.
 //! 2. **Nothing is recorded.** Simulation uses `GreedRunner::for_simulation`, which has no database
 //!    path, no history recording and no bar recorder. Bars are loaded
 //!    through a read-only connection that is closed before the first tick. Only the preflight
@@ -80,6 +82,9 @@ pub struct BacktestOptions {
     pub db_path: Option<PathBuf>,
     /// Where to write a trace of every simulated trade (`.json`, `.toml` or `.html`).
     pub trace: Option<PathBuf>,
+    /// Simulate over the bars already stored; never fetch or write. Gaps are warned about, not
+    /// filled.
+    pub no_backfill: bool,
 }
 
 /// A backtest that is ready to simulate: config validated, data backfilled and loaded into
@@ -219,20 +224,33 @@ where
         return Err(GreedError::new("the config trades no symbols to backtest"));
     }
     let db_path = db::path_for_run(&options.config_path, options.db_path.as_deref());
-    let needed = preflight::ensure_data(
-        &db_path,
-        &target.symbols,
-        &range,
-        now,
-        || make_platform(&config),
-        progress,
-    )
-    .await?;
+    let needed = if options.no_backfill {
+        preflight::check_stored_data(&db_path, &target.symbols, &range, now, progress).await?
+    } else {
+        preflight::ensure_data(
+            &db_path,
+            &target.symbols,
+            &range,
+            now,
+            || make_platform(&config),
+            progress,
+        )
+        .await?
+    };
     progress.phase(Phase::LoadingData);
     let market = {
         let connection = db::open_read_only_with_retry(&db_path)
             .await?
-            .ok_or_else(|| GreedError::new("the database disappeared after the backfill"))?;
+            .ok_or_else(|| {
+                if options.no_backfill {
+                    GreedError::new(&format!(
+                        "no database at {}; run without --no-backfill or run `greed backfill` first",
+                        db_path.display()
+                    ))
+                } else {
+                    GreedError::new("the database disappeared after the backfill")
+                }
+            })?;
         MarketData::load(&connection, &target.symbols, &needed)?
     };
     let bars_loaded = market.bar_count();
@@ -286,6 +304,7 @@ mod test {
             is_simulated: false,
             db_path,
             trace: None,
+            no_backfill: false,
         }
     }
 
@@ -410,6 +429,40 @@ mod test {
     }
 
     /// A config that buys 10% of equity in VTI on every tick and never sells.
+    #[tokio::test]
+    async fn no_backfill_simulates_over_what_is_stored_and_warns_about_gaps() {
+        let db_path = temp_db();
+        let mut opts = options("config_single_tactic.toml", Some(db_path.clone()));
+        opts.no_backfill = true;
+        let (progress, recorder) = Progress::recording(false);
+
+        let prepared = prepare(opts, now(), no_platform, &progress).await.unwrap();
+
+        assert_eq!(prepared.bars_loaded, 0);
+        assert!(recorder
+            .events()
+            .iter()
+            .any(|e| matches!(e, crate::progress::Event::Warning(_))));
+        assert_eq!(row_count(&db_path, "stock_bars"), 0);
+        assert_eq!(row_count(&db_path, "backfill_coverage"), 0);
+        std::fs::remove_file(&db_path).ok();
+    }
+
+    #[tokio::test]
+    async fn no_backfill_without_a_database_says_so_and_creates_nothing() {
+        let db_path = std::env::temp_dir().join(format!("greed_absent_{}.duckdb", Uuid::new_v4()));
+        let mut opts = options("config_single_tactic.toml", Some(db_path.clone()));
+        opts.no_backfill = true;
+
+        let error = match prepare(opts, now(), no_platform, &Progress::quiet()).await {
+            Ok(_) => panic!("a missing database should stop a --no-backfill run"),
+            Err(error) => error,
+        };
+
+        assert!(error.to_string().contains("no database at"), "{error}");
+        assert!(!db_path.exists());
+    }
+
     fn always_buy_config() -> PathBuf {
         let path = std::env::temp_dir().join(format!("greed_cfg_{}.toml", Uuid::new_v4()));
         std::fs::write(
@@ -488,6 +541,7 @@ do = { sell_all = true }
             is_simulated: false,
             db_path: Some(db_path),
             trace: None,
+            no_backfill: false,
         }
     }
 
@@ -731,6 +785,7 @@ do = {{ sell_all = true }}
                 is_simulated: false,
                 db_path: Some(db_path.clone()),
                 trace: None,
+                no_backfill: false,
             },
             now(),
             move |_| Ok(for_factory as Arc<dyn FinancialPlatform>),

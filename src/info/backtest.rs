@@ -22,6 +22,9 @@ OPTIONS
                            With no range option the window is the last year.
   -s, --is-simulated       backfill missing bars with the paper account's
                            credentials (SIMULATED_APCA_*), not the live ones
+  --no-backfill            skip the backfill: simulate over the bars already
+                           stored, never fetching or writing. Missing data is
+                           warned about on stderr, not an error.
   --db-path PATH           DuckDB file holding the bars. Defaults to greed.duckdb
                            next to the config.
   --trace PATH             write a trace of the run. The format comes from the
@@ -43,6 +46,10 @@ HOW IT RUNS
      is created and no network is used.
      If some windows can't be fetched, the others are still saved and the
      backtest stops, listing them; run it again to fetch only those.
+     With --no-backfill this step only checks coverage: no platform is created,
+     nothing is fetched or written, and any gaps are reported as warnings on
+     stderr before the run carries on over what is stored. Expect different
+     results than a full backfill would give wherever bars are missing.
   2. Simulation: the bars are loaded into memory and a simulated clock steps
      through the range at the config's interval, running every strategy once
      per step.
@@ -78,6 +85,7 @@ TRACE
 EXAMPLES
   greed backtest greed.toml --months 6
   greed backtest greed.toml -s --months 6
+  greed backtest greed.toml --months 6 --no-backfill
   greed backtest greed.toml --from 2026-01-01 --fee 1 --slippage-bps 5 --trace run.html
 "#
     .to_string()
@@ -94,5 +102,6 @@ mod test {
         assert!(page.contains("open of the first bar after the decision"));
         assert!(page.contains("STDERR"));
         assert!(page.contains("STDOUT"));
+        assert!(page.contains("--no-backfill"));
     }
 }

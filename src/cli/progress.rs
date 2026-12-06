@@ -30,6 +30,10 @@ impl ProgressReporter for StderrReporter {
     fn tick(&self, tick: TickProgress) {
         eprintln!("{}", format_tick(&tick));
     }
+
+    fn warning(&self, message: String) {
+        eprintln!("  warning: {message}");
+    }
 }
 
 fn format_phase(phase: &Phase, clock: &str) -> String {
