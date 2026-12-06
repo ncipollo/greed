@@ -12,6 +12,9 @@ pub struct AppState {
     pub db_path: PathBuf,
     /// Runs backfill and backtest jobs one at a time and remembers their results.
     pub jobs: JobQueue,
+    /// The config file this server was started with, if known. Strategy files named by a config
+    /// sent in a request body resolve relative to its directory.
+    pub config_path: Option<PathBuf>,
 }
 
 impl AppState {
@@ -27,7 +30,13 @@ impl AppState {
             platform,
             db_path,
             jobs: JobQueue::default(),
+            config_path: None,
         }
+    }
+
+    pub fn with_config_path(mut self, config_path: PathBuf) -> Self {
+        self.config_path = Some(config_path);
+        self
     }
 }
 

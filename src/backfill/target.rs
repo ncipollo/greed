@@ -1,5 +1,6 @@
 use crate::asset::AssetSymbol;
 use crate::config::platform::PlatformType;
+use crate::config::Config;
 use crate::error::GreedError;
 use crate::strategy::reader::{read_config_from_path, read_tactics_from_config};
 use itertools::Itertools;
@@ -23,13 +24,22 @@ pub struct ConfigTarget {
 /// files it points at.
 pub async fn target_from_config(config_path: &Path) -> Result<ConfigTarget, GreedError> {
     let config = read_config_from_path(config_path).await?;
+    target_from_parsed_config(&config, config_path).await
+}
+
+/// Like [`target_from_config`] for a config that is already parsed (e.g. sent as JSON). The
+/// strategy files it names resolve relative to the directory of `config_path`.
+pub(crate) async fn target_from_parsed_config(
+    config: &Config,
+    config_path: &Path,
+) -> Result<ConfigTarget, GreedError> {
     let mut symbols: Vec<AssetSymbol> = config.tactics.iter().flat_map(|t| t.assets()).collect();
     for strategy in &config.strategies {
         let tactics = read_tactics_from_config(config_path, strategy).await?;
         symbols.extend(tactics.iter().flat_map(|t| t.assets()));
     }
     Ok(ConfigTarget {
-        platform: config.platform,
+        platform: config.platform.clone(),
         symbols: symbols.into_iter().unique().collect(),
     })
 }

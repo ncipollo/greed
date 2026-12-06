@@ -1,4 +1,5 @@
 mod analyze;
+mod backfill;
 mod history;
 mod init;
 mod jobs;
@@ -10,6 +11,7 @@ mod server_info;
 mod status;
 
 pub use analyze::analyze_handler;
+pub use backfill::backfill_handler;
 pub use history::{
     orders_history_handler, prices_history_handler, slippage_history_handler,
     status_history_handler,
