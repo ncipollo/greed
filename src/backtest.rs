@@ -25,8 +25,9 @@ pub use platform::BacktestPlatform;
 pub use trace::{BacktestTrace, TraceFormat};
 
 use crate::asset::AssetSymbol;
-use crate::backfill::target_from_config;
+use crate::backfill::{target_from_parsed_config, BackfillReport};
 use crate::clock::SimulatedClock;
+use crate::config::platform::PlatformType;
 use crate::config::Config;
 use crate::db;
 use crate::error::GreedError;
@@ -40,7 +41,7 @@ use market_data::MarketData;
 use serde::Serialize;
 use std::fmt::{Display, Formatter};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Starting buying power when `--starting-cash` isn't given.
@@ -86,6 +87,16 @@ pub struct BacktestOptions {
     /// Simulate over the bars already stored; never fetch or write. Gaps are warned about, not
     /// filled.
     pub no_backfill: bool,
+}
+
+impl BacktestOptions {
+    /// Rejects a starting balance or trading costs that make no sense.
+    pub fn validate(&self) -> Result<(), GreedError> {
+        if self.starting_cash <= 0.0 || !self.starting_cash.is_finite() {
+            return Err(GreedError::new("starting cash must be a positive amount"));
+        }
+        self.costs.validate()
+    }
 }
 
 /// A backtest that is ready to simulate: config validated, data backfilled and loaded into
@@ -206,11 +217,73 @@ pub(crate) async fn prepare<F>(
 where
     F: FnOnce(&Config) -> Result<Arc<dyn FinancialPlatform>, GreedError>,
 {
-    if options.starting_cash <= 0.0 || !options.starting_cash.is_finite() {
-        return Err(GreedError::new("starting cash must be a positive amount"));
-    }
-    options.costs.validate()?;
+    options.validate()?;
     let config = read_config_from_path(&options.config_path).await?;
+    prepare_with_config(config, options, now, make_platform, progress).await
+}
+
+/// Runs a backtest for a config that is already parsed (it arrived as JSON, say) purely over
+/// the bars already stored: no platform is built and nothing is fetched or written, whatever
+/// `options.no_backfill` says. The caller is expected to have backfilled beforehand, which is
+/// what [`backfill_for_backtest`] is for. `options.config_path` still locates the strategy
+/// files the config names.
+pub async fn run_with_config(
+    config: Config,
+    mut options: BacktestOptions,
+    progress: &Progress,
+) -> Result<BacktestResult, GreedError> {
+    options.validate()?;
+    options.no_backfill = true;
+    let prepared = prepare_with_config(
+        config,
+        options,
+        Utc::now(),
+        |_| {
+            Err(GreedError::new(
+                "a stored-data backtest never builds a platform",
+            ))
+        },
+        progress,
+    )
+    .await?;
+    simulate(prepared, progress).await
+}
+
+/// The backfill half of a backtest, for callers that queue it as a step of its own: fetches
+/// whatever is missing for `symbols` over `time_range` plus the look-back the tactics need
+/// (what `greed backtest` would fetch first), and reports what it did. Fails if any window
+/// couldn't be fetched, since simulating over a hole would be misleading.
+pub async fn backfill_for_backtest(
+    db_path: &Path,
+    symbols: &[AssetSymbol],
+    time_range: &TimeRangeSpec,
+    platform_type: &PlatformType,
+    platform_args: PlatformArgs,
+    progress: &Progress,
+) -> Result<BackfillReport, GreedError> {
+    let now = Utc::now();
+    let range = time_range.resolve(now)?;
+    preflight::backfill_for_range(
+        db_path,
+        symbols,
+        &range,
+        now,
+        || crate::platform::for_type(platform_type, platform_args),
+        progress,
+    )
+    .await
+}
+
+async fn prepare_with_config<F>(
+    config: Config,
+    options: BacktestOptions,
+    now: DateTime<Utc>,
+    make_platform: F,
+    progress: &Progress,
+) -> Result<PreparedBacktest, GreedError>
+where
+    F: FnOnce(&Config) -> Result<Arc<dyn FinancialPlatform>, GreedError>,
+{
     if config.interval == 0 {
         return Err(GreedError::new(
             "the config's interval must be at least 1 second",
@@ -220,7 +293,7 @@ where
         TraceFormat::from_path(path)?;
     }
     let range = options.time_range.resolve(now)?;
-    let target = target_from_config(&options.config_path).await?;
+    let target = target_from_parsed_config(&config, &options.config_path).await?;
     if target.symbols.is_empty() {
         return Err(GreedError::new("the config trades no symbols to backtest"));
     }

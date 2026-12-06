@@ -1,5 +1,5 @@
 use crate::server::handlers::{
-    analyze_handler, backfill_handler, init_handler, job_handler, orders_handler,
+    analyze_handler, backfill_handler, backtest_handler, init_handler, job_handler, orders_handler,
     orders_history_handler, ping_handler, prices_history_handler, quote_handler, routes_handler,
     server_info_handler, slippage_history_handler, status_handler, status_history_handler,
 };
@@ -34,6 +34,7 @@ pub enum ServerRoute {
     SlippageHistory,
     Init,
     Backfill,
+    Backtest,
     Job,
     Routes,
 }
@@ -53,6 +54,7 @@ impl ServerRoute {
             ServerRoute::SlippageHistory,
             ServerRoute::Init,
             ServerRoute::Backfill,
+            ServerRoute::Backtest,
             ServerRoute::Job,
             ServerRoute::Routes,
         ]
@@ -72,6 +74,7 @@ impl ServerRoute {
             ServerRoute::SlippageHistory => "/history/slippage",
             ServerRoute::Init => "/init",
             ServerRoute::Backfill => "/backfill",
+            ServerRoute::Backtest => "/backtest",
             ServerRoute::Job => "/jobs/{id}",
             ServerRoute::Routes => "/routes",
         }
@@ -79,7 +82,7 @@ impl ServerRoute {
 
     pub fn method(&self) -> &'static str {
         match self {
-            ServerRoute::Init | ServerRoute::Backfill => "POST",
+            ServerRoute::Init | ServerRoute::Backfill | ServerRoute::Backtest => "POST",
             _ => "GET",
         }
     }
@@ -112,6 +115,9 @@ impl ServerRoute {
             ServerRoute::Backfill => {
                 "Queues a backfill for every symbol in the JSON config in the request body; returns a link to poll the job."
             }
+            ServerRoute::Backtest => {
+                "Queues a backfill then a backtest for the JSON config in the request body as one unit; returns a link to each job."
+            }
             ServerRoute::Job => {
                 "Status of a queued backfill or backtest job: pending (with position), running, complete (with result) or failed. Results are kept about 24 hours."
             }
@@ -133,6 +139,7 @@ impl ServerRoute {
             ServerRoute::SlippageHistory => get(slippage_history_handler),
             ServerRoute::Init => post(init_handler),
             ServerRoute::Backfill => post(backfill_handler),
+            ServerRoute::Backtest => post(backtest_handler),
             ServerRoute::Job => get(job_handler),
             ServerRoute::Routes => get(routes_handler),
         }
@@ -198,6 +205,7 @@ mod test {
                 ("GET", "/history/slippage"),
                 ("POST", "/init"),
                 ("POST", "/backfill"),
+                ("POST", "/backtest"),
                 ("GET", "/jobs/{id}"),
                 ("GET", "/routes"),
             ]
