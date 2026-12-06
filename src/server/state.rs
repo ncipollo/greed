@@ -1,4 +1,5 @@
 use crate::config::platform::PlatformType;
+use crate::jobs::JobQueue;
 use crate::platform::FinancialPlatform;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,6 +10,8 @@ pub struct AppState {
     pub is_simulated: bool,
     pub platform: Arc<dyn FinancialPlatform>,
     pub db_path: PathBuf,
+    /// Runs backfill and backtest jobs one at a time and remembers their results.
+    pub jobs: JobQueue,
 }
 
 impl AppState {
@@ -23,6 +26,7 @@ impl AppState {
             is_simulated,
             platform,
             db_path,
+            jobs: JobQueue::default(),
         }
     }
 }

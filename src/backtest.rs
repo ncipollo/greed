@@ -37,6 +37,7 @@ use crate::strategy::reader::read_config_from_path;
 use crate::time_range::TimeRangeSpec;
 use chrono::{DateTime, Utc};
 use market_data::MarketData;
+use serde::Serialize;
 use std::fmt::{Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -46,7 +47,7 @@ use std::sync::Arc;
 pub const DEFAULT_STARTING_CASH: f64 = 100_000.0;
 
 /// What trading costs in a backtest. Both default to zero, which is a free, frictionless market.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct TradingCosts {
     /// A flat dollar fee charged on every fill.
     pub fee: f64,
@@ -103,7 +104,7 @@ pub struct PreparedBacktest {
 }
 
 /// How a simulated run ended.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BacktestResult {
     pub range: Range<DateTime<Utc>>,
     pub starting_cash: f64,
