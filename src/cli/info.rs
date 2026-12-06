@@ -25,8 +25,6 @@ pub enum InfoTopic {
     Strategy,
     /// Tactic buy/sell rules
     Tactic,
-    /// AI agent config
-    Agent,
     /// HTTP server endpoints
     Server,
 }

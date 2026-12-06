@@ -180,7 +180,6 @@ async fn generate_config_template(args: cli::init::InitArgs) -> Result<(), Greed
     let (tmpl, filename) = match args.config_type {
         InitConfigType::Greed => (template::greed_config_template(), "greed.toml"),
         InitConfigType::Strategy => (template::strategy_config_template(), "strategy.toml"),
-        InitConfigType::Agent => (template::agent_config_template(), "agent.toml"),
     };
 
     let output_path = match args.path {

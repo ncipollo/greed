@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// A platform that writes down every order placed through it. Everything except `place_order`
-/// passes straight through, so wrapping the run's platform records orders from tactics and agent
+/// passes straight through, so wrapping the run's platform records orders from tactics and
 /// tools alike without touching either.
 ///
 /// Before submitting, it looks up the symbol's quote and stores its mid price as the order's

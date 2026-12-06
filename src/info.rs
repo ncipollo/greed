@@ -5,7 +5,6 @@
 //! relevant topic page; tests parse the embedded examples against the real
 //! config types and check every `ServerRoute` appears in the server page.
 
-mod agent;
 mod backfill;
 mod backtest;
 mod config;
@@ -49,18 +48,13 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "strategy",
-        summary: "Strategy entries: local tactic files and agent strategies",
+        summary: "Strategy entries: local tactic files",
         render: strategy::render,
     },
     Topic {
         name: "tactic",
         summary: "Tactic buy/sell rules: for, when, do",
         render: tactic::render,
-    },
-    Topic {
-        name: "agent",
-        summary: "AI agent config: prompt, provider, allow/deny, tools",
-        render: agent::render,
     },
     Topic {
         name: "server",
