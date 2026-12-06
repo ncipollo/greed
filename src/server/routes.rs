@@ -1,6 +1,6 @@
 use crate::server::handlers::{
-    analyze_handler, init_handler, orders_handler, orders_history_handler, ping_handler,
-    prices_history_handler, quote_handler, routes_handler, server_info_handler,
+    analyze_handler, init_handler, job_handler, orders_handler, orders_history_handler,
+    ping_handler, prices_history_handler, quote_handler, routes_handler, server_info_handler,
     slippage_history_handler, status_handler, status_history_handler,
 };
 use crate::server::state::AppState;
@@ -33,6 +33,7 @@ pub enum ServerRoute {
     OrdersHistory,
     SlippageHistory,
     Init,
+    Job,
     Routes,
 }
 
@@ -50,6 +51,7 @@ impl ServerRoute {
             ServerRoute::OrdersHistory,
             ServerRoute::SlippageHistory,
             ServerRoute::Init,
+            ServerRoute::Job,
             ServerRoute::Routes,
         ]
     }
@@ -67,6 +69,7 @@ impl ServerRoute {
             ServerRoute::OrdersHistory => "/history/orders",
             ServerRoute::SlippageHistory => "/history/slippage",
             ServerRoute::Init => "/init",
+            ServerRoute::Job => "/jobs/{id}",
             ServerRoute::Routes => "/routes",
         }
     }
@@ -103,6 +106,9 @@ impl ServerRoute {
             ServerRoute::Init => {
                 "Config template generation; returns { filename, content } and never writes to disk."
             }
+            ServerRoute::Job => {
+                "Status of a queued backfill or backtest job: pending (with position), running, complete (with result) or failed. Results are kept about 24 hours."
+            }
             ServerRoute::Routes => "Lists every route with method, path, and description.",
         }
     }
@@ -120,6 +126,7 @@ impl ServerRoute {
             ServerRoute::OrdersHistory => get(orders_history_handler),
             ServerRoute::SlippageHistory => get(slippage_history_handler),
             ServerRoute::Init => post(init_handler),
+            ServerRoute::Job => get(job_handler),
             ServerRoute::Routes => get(routes_handler),
         }
     }
@@ -183,6 +190,7 @@ mod test {
                 ("GET", "/history/orders"),
                 ("GET", "/history/slippage"),
                 ("POST", "/init"),
+                ("GET", "/jobs/{id}"),
                 ("GET", "/routes"),
             ]
         );

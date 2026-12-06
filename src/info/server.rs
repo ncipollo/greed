@@ -50,6 +50,8 @@ PARAMETERS (query string)
                     out (no slippage calculated); same range params and symbols as
                     /history/orders. Positive = worse than the quote seen at submission
   /init             config_type=greed|strategy (required; no request body)
+  /jobs/{id}        id: the job id the backfill and backtest endpoints return (a UUID);
+                    results stay available about 24 hours after a job finishes
 
 RESPONSES
   GET /ping          {"message":"pong"}
@@ -65,11 +67,20 @@ RESPONSES
                      "by_symbol":[{"symbol":..,"orders":..,...}],"excluded_orders":N};
                      "overall" is null and "by_symbol" empty when there is nothing to report
   POST /init         {"filename":"greed.toml","content":"..."}; never writes to disk
+  GET /jobs/{id}     one JSON object tagged by "status":
+                     {"status":"pending","position":2}  (1 = next to run)
+                     {"status":"running","phase":"Simulating"}  (phase may be null)
+                     {"status":"complete","result":{"type":"backfill"|"backtest",...}}
+                     {"status":"failed","message":"..."}  (still HTTP 200: the lookup worked)
+                     a backfill result has total_inserted, requests_made, failed_windows and
+                     failure_lines; a backtest result has range, starting_cash, final_value,
+                     return_percent, trade_count, unfilled_orders and costs
   GET /routes        {"routes":[{"method":"GET","path":"/ping","description":"..."}]}
 
 ERRORS
   Every non-2xx response has the JSON body {"message":"..."}:
     400  bad or missing parameter (e.g. {"message":"missing config_type"})
+    404  unknown or expired resource (e.g. a job id the queue never issued)
     500  upstream/platform or internal failure
 
 EXAMPLES
@@ -77,6 +88,7 @@ EXAMPLES
   curl 'localhost:7777/quote?symbols=VTI,SPY'
   curl 'localhost:7777/history/status?hours=6&interval=5m'
   curl -X POST 'localhost:7777/init?config_type=strategy'
+  curl localhost:7777/jobs/<job-id>
 "#;
 
 #[cfg(test)]
