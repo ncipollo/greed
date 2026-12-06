@@ -1,6 +1,6 @@
 use crate::analysis::time_range::MAX_LOOKBACK_DAYS;
 use crate::asset::AssetSymbol;
-use crate::backfill::{available_range, Backfiller, CoverageChecker};
+use crate::backfill::{available_range, BackfillReport, Backfiller, CoverageChecker, SymbolReport};
 use crate::db;
 use crate::error::GreedError;
 use crate::platform::bar::time_frame::TimeFrame;
@@ -69,12 +69,44 @@ pub(crate) async fn ensure_data<F>(
 where
     F: FnOnce() -> Result<Arc<dyn FinancialPlatform>, GreedError>,
 {
-    progress.phase(Phase::CheckingCoverage);
     let needed = needed_range(simulated, now)?;
+    backfill_needed(db_path, symbols, &needed, make_platform, progress).await?;
+    Ok(needed)
+}
+
+/// Like [`ensure_data`], but hands back what the backfill did, for callers that run it as a
+/// step of its own (the server queues it ahead of the simulation). Nothing is fetched if the
+/// database already covers the range, and then every symbol is reported as already complete.
+pub(crate) async fn backfill_for_range<F>(
+    db_path: &Path,
+    symbols: &[AssetSymbol],
+    simulated: &Range<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    make_platform: F,
+    progress: &Progress,
+) -> Result<BackfillReport, GreedError>
+where
+    F: FnOnce() -> Result<Arc<dyn FinancialPlatform>, GreedError>,
+{
+    let needed = needed_range(simulated, now)?;
+    backfill_needed(db_path, symbols, &needed, make_platform, progress).await
+}
+
+async fn backfill_needed<F>(
+    db_path: &Path,
+    symbols: &[AssetSymbol],
+    needed: &Range<DateTime<Utc>>,
+    make_platform: F,
+    progress: &Progress,
+) -> Result<BackfillReport, GreedError>
+where
+    F: FnOnce() -> Result<Arc<dyn FinancialPlatform>, GreedError>,
+{
+    progress.phase(Phase::CheckingCoverage);
     let plan =
         CoverageChecker::plan(db_path, symbols, &TimeFrame::OneMinute, needed.clone()).await?;
     if plan.is_complete() {
-        return Ok(needed);
+        return Ok(already_complete(symbols, needed));
     }
     // Create the file and schema up front; each chunk then holds the write lock only briefly.
     db::bootstrap_at_with_retry(db_path).await?;
@@ -92,7 +124,22 @@ where
             report.failure_lines().join("\n  ")
         )));
     }
-    Ok(needed)
+    Ok(report)
+}
+
+fn already_complete(symbols: &[AssetSymbol], needed: &Range<DateTime<Utc>>) -> BackfillReport {
+    BackfillReport {
+        range: needed.clone(),
+        symbols: symbols
+            .iter()
+            .map(|symbol| {
+                let mut report = SymbolReport::new(symbol.clone());
+                report.already_complete = true;
+                report
+            })
+            .collect(),
+        elapsed: std::time::Duration::ZERO,
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +248,55 @@ mod test {
 
         assert!(!path.exists());
         assert_eq!(warnings(&recorder).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn backfill_for_range_reports_complete_coverage_without_a_platform() {
+        let path = temp_db();
+        let simulated = at(10, 0)..at(12, 0);
+        mark_covered(
+            &path,
+            &(at(10, 0) - Duration::days(MAX_LOOKBACK_DAYS)..at(12, 0)),
+        );
+
+        let report = backfill_for_range(
+            &path,
+            &vti(),
+            &simulated,
+            now(),
+            || panic!("a live platform must not be built when the data is already stored"),
+            &Progress::quiet(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report.symbols.len(), 1);
+        assert!(report.symbols[0].already_complete);
+        assert_eq!(report.total_inserted(), 0);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn backfill_for_range_reports_what_it_fetched() {
+        let path = temp_db();
+        let platform = Arc::new(MockPlatform::new());
+        let simulated = at(10, 0)..at(12, 0);
+
+        let for_factory = platform.clone();
+        let report = backfill_for_range(
+            &path,
+            &vti(),
+            &simulated,
+            now(),
+            move || Ok(for_factory as Arc<dyn FinancialPlatform>),
+            &Progress::quiet(),
+        )
+        .await
+        .unwrap();
+
+        assert!(!report.symbols[0].already_complete);
+        assert!(report.requests_made() > 0);
+        std::fs::remove_file(&path).ok();
     }
 
     #[tokio::test]

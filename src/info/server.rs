@@ -56,6 +56,11 @@ PARAMETERS (query string)
                     the last year), is_simulated (default false), requests_per_minute.
                     Strategy files the config names are read relative to the directory of
                     the config the server was started with. No dry-run: use the CLI
+  /backtest         JSON body (required): {"config":{...}} as for /backfill. Optional: from, to,
+                    days, months, years (as for `greed backtest`; the range is pinned to explicit
+                    times when the request arrives), starting_cash (default 100000), fee,
+                    slippage_bps, is_simulated, no_backfill (skip the backfill job and simulate
+                    over the stored bars). No trace option: the result is the summary only
   /jobs/{id}        id: the job id the backfill and backtest endpoints return (a UUID);
                     results stay available about 24 hours after a job finishes
 
@@ -75,6 +80,9 @@ RESPONSES
   POST /init         {"filename":"greed.toml","content":"..."}; never writes to disk
   POST /backfill     202 {"job_id":"...","status":"/jobs/<job_id>"}; poll that path. The job
                      result is the backfill summary (see GET /jobs/{id})
+  POST /backtest     202 {"backfill":{"job_id":"...","status":"/jobs/<id>"},"backtest":{...}};
+                     "backfill" is null with no_backfill. The two jobs are queued together, so
+                     nothing runs between them; if the backfill fails the backtest is skipped
   GET /jobs/{id}     one JSON object tagged by "status":
                      {"status":"pending","position":2}  (1 = next to run)
                      {"status":"running","phase":"Simulating"}  (phase may be null)
@@ -97,6 +105,7 @@ EXAMPLES
   curl 'localhost:7777/history/status?hours=6&interval=5m'
   curl -X POST 'localhost:7777/init?config_type=strategy'
   curl -X POST localhost:7777/backfill -d @body.json   # {"config":{...},"days":30}
+  curl -X POST localhost:7777/backtest -d @body.json   # {"config":{...},"months":6}
   curl localhost:7777/jobs/<job-id>
 "#;
 
