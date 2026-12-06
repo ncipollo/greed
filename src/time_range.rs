@@ -1,6 +1,7 @@
 use crate::date::parse_moment;
 use crate::error::GreedError;
 use chrono::{DateTime, Duration, Months, Utc};
+use serde::Deserialize;
 use std::ops::Range;
 
 /// A user's request for a window of time, as given on the command line.
@@ -8,7 +9,8 @@ use std::ops::Range;
 /// Either explicit (`from`, optionally `to`) or relative to now (`years`,
 /// `months`, `days`, which may be combined). With nothing set the window is
 /// the last year. All times are UTC.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct TimeRangeSpec {
     pub from: Option<String>,
     pub to: Option<String>,

@@ -75,15 +75,14 @@ pub async fn greed_server_loop(args: GreedRunnerArgs, addr: SocketAddr) -> Resul
     )
     .await?;
     let is_simulated = args.is_simulated;
+    let config_path = args.config_path.clone();
 
     let (runner, platform_type, platform) =
         GreedRunner::from_args_with_platform(args, db_path.clone()).await?;
-    let state = Arc::new(server::AppState::new(
-        platform_type,
-        is_simulated,
-        platform,
-        db_path,
-    ));
+    let state = Arc::new(
+        server::AppState::new(platform_type, is_simulated, platform, db_path)
+            .with_config_path(config_path),
+    );
 
     // try_join! short-circuits on the first Err; run_loop() never resolves under
     // normal operation, so this effectively exits only if the HTTP server fails.

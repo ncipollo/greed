@@ -50,6 +50,12 @@ PARAMETERS (query string)
                     out (no slippage calculated); same range params and symbols as
                     /history/orders. Positive = worse than the quote seen at submission
   /init             config_type=greed|strategy (required; no request body)
+  /backfill         JSON body (required): {"config":{...}} is the greed config as JSON, in the
+                    same shape as its TOML; every symbol it trades is backfilled. Optional:
+                    from, to, days, months, years (same rules as `greed backfill`; default
+                    the last year), is_simulated (default false), requests_per_minute.
+                    Strategy files the config names are read relative to the directory of
+                    the config the server was started with. No dry-run: use the CLI
   /jobs/{id}        id: the job id the backfill and backtest endpoints return (a UUID);
                     results stay available about 24 hours after a job finishes
 
@@ -67,6 +73,8 @@ RESPONSES
                      "by_symbol":[{"symbol":..,"orders":..,...}],"excluded_orders":N};
                      "overall" is null and "by_symbol" empty when there is nothing to report
   POST /init         {"filename":"greed.toml","content":"..."}; never writes to disk
+  POST /backfill     202 {"job_id":"...","status":"/jobs/<job_id>"}; poll that path. The job
+                     result is the backfill summary (see GET /jobs/{id})
   GET /jobs/{id}     one JSON object tagged by "status":
                      {"status":"pending","position":2}  (1 = next to run)
                      {"status":"running","phase":"Simulating"}  (phase may be null)
@@ -88,6 +96,7 @@ EXAMPLES
   curl 'localhost:7777/quote?symbols=VTI,SPY'
   curl 'localhost:7777/history/status?hours=6&interval=5m'
   curl -X POST 'localhost:7777/init?config_type=strategy'
+  curl -X POST localhost:7777/backfill -d @body.json   # {"config":{...},"days":30}
   curl localhost:7777/jobs/<job-id>
 "#;
 

@@ -5,8 +5,8 @@ mod target;
 
 pub use coverage::{BackfillPlan, CoverageChecker};
 pub use report::{BackfillReport, FailedWindow, SymbolReport};
-pub(crate) use target::target_from_config;
 pub use target::BackfillTarget;
+pub(crate) use target::{target_from_config, target_from_parsed_config};
 
 use crate::asset::AssetSymbol;
 use crate::backfill::chunks::month_chunks;
