@@ -35,6 +35,7 @@ pub mod history_range;
 pub mod info;
 pub mod interval;
 mod interval_set;
+pub mod jobs;
 mod num;
 pub mod output_format;
 mod pager;

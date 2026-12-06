@@ -1,19 +1,20 @@
 use crate::asset::AssetSymbol;
 use chrono::{DateTime, Utc};
+use serde::{Serialize, Serializer};
 use std::fmt::{Display, Formatter};
 use std::ops::Range;
 use std::time::Duration;
 
 /// A window whose bars couldn't be fetched. It isn't marked covered, so a later backfill
 /// asks for it again.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FailedWindow {
     pub window: Range<DateTime<Utc>>,
     pub error: String,
 }
 
 /// What a backfill fetched and saved for one symbol.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SymbolReport {
     pub symbol: AssetSymbol,
     pub windows: usize,
@@ -86,6 +87,32 @@ impl BackfillReport {
                 })
             })
             .collect()
+    }
+}
+
+/// The JSON shape of a report: the raw fields plus the totals the CLI summary shows.
+impl Serialize for BackfillReport {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            range: &'a Range<DateTime<Utc>>,
+            symbols: &'a [SymbolReport],
+            elapsed_secs: f64,
+            total_inserted: usize,
+            requests_made: usize,
+            failed_windows: usize,
+            failure_lines: Vec<String>,
+        }
+        Body {
+            range: &self.range,
+            symbols: &self.symbols,
+            elapsed_secs: self.elapsed.as_secs_f64(),
+            total_inserted: self.total_inserted(),
+            requests_made: self.requests_made(),
+            failed_windows: self.failed_windows(),
+            failure_lines: self.failure_lines(),
+        }
+        .serialize(serializer)
     }
 }
 
@@ -167,6 +194,34 @@ mod test {
             text.contains("VTI 2026-01-01 00:00 UTC to 2026-02-01 00:00 UTC: connection dropped"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn serializes_the_fields_and_the_summary_totals() {
+        let start = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap();
+        let mut vti = SymbolReport::new(AssetSymbol::new("VTI"));
+        vti.record_window(10, 8);
+        vti.record_failure(start..end, "connection dropped".to_string());
+        let report = BackfillReport {
+            range: start..end,
+            symbols: vec![vti],
+            elapsed: Duration::from_millis(1500),
+        };
+
+        let json = serde_json::to_value(&report).unwrap();
+
+        assert_eq!(json["total_inserted"], 8);
+        assert_eq!(json["requests_made"], 2);
+        assert_eq!(json["failed_windows"], 1);
+        assert_eq!(json["elapsed_secs"], 1.5);
+        assert_eq!(json["symbols"][0]["symbol"], "VTI");
+        assert_eq!(json["symbols"][0]["bars_inserted"], 8);
+        assert_eq!(
+            json["failure_lines"][0],
+            "VTI 2026-01-01 00:00 UTC to 2026-02-01 00:00 UTC: connection dropped"
+        );
+        assert!(json["range"]["start"].is_string());
     }
 
     #[test]
