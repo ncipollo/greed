@@ -1,6 +1,5 @@
 use crate::asset::AssetSymbol;
 use crate::config::platform::PlatformType;
-use crate::config::strategy::StrategyConfig;
 use crate::error::GreedError;
 use crate::strategy::reader::{read_config_from_path, read_tactics_from_config};
 use itertools::Itertools;
@@ -21,16 +20,13 @@ pub struct ConfigTarget {
 }
 
 /// Collects every symbol named by a config's own tactics and by the strategy
-/// files it points at. Agent strategies are skipped: an agent chooses its own
-/// assets at runtime, so there's nothing to read ahead of time.
+/// files it points at.
 pub async fn target_from_config(config_path: &Path) -> Result<ConfigTarget, GreedError> {
     let config = read_config_from_path(config_path).await?;
     let mut symbols: Vec<AssetSymbol> = config.tactics.iter().flat_map(|t| t.assets()).collect();
     for strategy in &config.strategies {
-        if let StrategyConfig::LocalFile { .. } = strategy {
-            let tactics = read_tactics_from_config(config_path, strategy).await?;
-            symbols.extend(tactics.iter().flat_map(|t| t.assets()));
-        }
+        let tactics = read_tactics_from_config(config_path, strategy).await?;
+        symbols.extend(tactics.iter().flat_map(|t| t.assets()));
     }
     Ok(ConfigTarget {
         platform: config.platform,

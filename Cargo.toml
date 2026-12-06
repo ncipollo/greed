@@ -22,14 +22,10 @@ clap_complete_command = "0.6.1"
 comfy-table = "7.1.4"
 csv = "1.3.0"
 duckdb = { version = "=1.20001.0", features = ["bundled", "chrono"] }
-headless_chrome = "1.0.22"
 itertools = "0.14.0"
 log = "0.4.20"
 num-decimal = {version = "0.2.5", default-features = false, features = ["num-v04", "serde"]}
 once_cell = "1.18.0"
-reqwest = "0.13.2"
-rig-core = "0.33.0"
-schemars = "1.2.1"
 serde = { version = "1.0.189", features = ["derive"] }
 serde_json = "1.0.107"
 simplelog = { version = "0.12.1", features = ["local-offset"] }
@@ -38,5 +34,6 @@ toml = "0.9.5"
 uuid = { version = "1.5.0", features = ["v4"] }
 
 [dev-dependencies]
+reqwest = "0.13.2"
 # Paused-clock tests (`start_paused`, `advance`) for the rate limiter and retry backoff.
 tokio = { version = "1.54.1", features = ["test-util"] }

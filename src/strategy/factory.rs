@@ -4,7 +4,6 @@ use crate::config::strategy::StrategyConfig;
 use crate::config::Config;
 use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
-use crate::strategy::provider::agent_provider::AgentStrategyProvider;
 use crate::strategy::provider::config_provider::ConfigStrategyProvider;
 use crate::strategy::provider::StrategyRunnerProvider;
 use std::path::PathBuf;
@@ -62,29 +61,15 @@ impl<'a> StrategyProviderFactory<'a> {
         &self,
         strategy_config: StrategyConfig,
     ) -> Result<Box<dyn StrategyRunnerProvider>, GreedError> {
-        match strategy_config {
-            StrategyConfig::Agent { .. } => {
-                let provider = AgentStrategyProvider::new(
-                    self.config_path.clone(),
-                    Duration::from_secs(self.config.interval),
-                    strategy_config,
-                    self.platform.clone(),
-                )
-                .await?;
-                Ok(Box::new(provider))
-            }
-            StrategyConfig::LocalFile { .. } => {
-                let provider = ConfigStrategyProvider::new(
-                    self.config_path.clone(),
-                    Duration::from_secs(self.config.interval),
-                    self.platform.clone(),
-                    strategy_config,
-                )
-                .await?
-                .with_timing(self.timing.clone())
-                .with_bar_cache(self.bar_cache.clone());
-                Ok(Box::new(provider))
-            }
-        }
+        let provider = ConfigStrategyProvider::new(
+            self.config_path.clone(),
+            Duration::from_secs(self.config.interval),
+            self.platform.clone(),
+            strategy_config,
+        )
+        .await?
+        .with_timing(self.timing.clone())
+        .with_bar_cache(self.bar_cache.clone());
+        Ok(Box::new(provider))
     }
 }

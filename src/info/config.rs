@@ -3,13 +3,8 @@ interval = 60
 
 [[strategies]]
 name = "Core"
-portfolio_percent = 75.0
+portfolio_percent = 100.0
 path = "strategy.toml"
-
-[[strategies]]
-name = "Agent"
-portfolio_percent = 25.0
-agent_path = "agent.toml"
 
 [[tactics]]
 name = "ETF"
@@ -40,7 +35,7 @@ KEYS (all optional)
 
 Top-level `tactics` and `strategies` can be combined. A config with only
 `tactics` is the simplest form. Use strategies to split the portfolio between
-several tactic files and/or AI agents.
+several tactic files.
 
 For a CSV alternative see `greed info config-simple`.
 
@@ -58,7 +53,7 @@ mod test {
     fn example_parses_as_config() {
         let config: Config = toml::from_str(EXAMPLE).expect("example should parse");
         assert_eq!(config.interval, 60);
-        assert_eq!(config.strategies.len(), 2);
+        assert_eq!(config.strategies.len(), 1);
         assert_eq!(config.tactics.len(), 1);
     }
 }

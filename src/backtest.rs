@@ -5,8 +5,7 @@
 //! 1. **No network during simulation.** The only code that may build a live platform is the
 //!    preflight backfill ([`preflight::ensure_data`]), which does so through a closure and drops it
 //!    before returning. [`simulate`] takes a [`PreparedBacktest`] whose platform is the concrete
-//!    [`BacktestPlatform`], so a live platform can't be passed in. Agent strategies, which need an
-//!    LLM and the web, are rejected up front.
+//!    [`BacktestPlatform`], so a live platform can't be passed in.
 //! 2. **Nothing is recorded.** Simulation uses `GreedRunner::for_simulation`, which has no database
 //!    path, no history recording and no bar recorder. Bars are loaded
 //!    through a read-only connection that is closed before the first tick. Only the preflight
@@ -26,7 +25,6 @@ pub use trace::{BacktestTrace, TraceFormat};
 use crate::asset::AssetSymbol;
 use crate::backfill::target_from_config;
 use crate::clock::SimulatedClock;
-use crate::config::strategy::StrategyConfig;
 use crate::config::Config;
 use crate::db;
 use crate::error::GreedError;
@@ -207,7 +205,6 @@ where
     }
     options.costs.validate()?;
     let config = read_config_from_path(&options.config_path).await?;
-    reject_unsimulatable(&config)?;
     if config.interval == 0 {
         return Err(GreedError::new(
             "the config's interval must be at least 1 second",
@@ -262,29 +259,6 @@ where
     })
 }
 
-/// Agent strategies call an LLM and the web, which is non-deterministic and
-/// needs the network, so they can't be replayed.
-fn reject_unsimulatable(config: &Config) -> Result<(), GreedError> {
-    for strategy in &config.strategies {
-        if let StrategyConfig::Agent {
-            agent_path,
-            properties,
-        } = strategy
-        {
-            let name = if properties.name.is_empty() {
-                agent_path
-            } else {
-                &properties.name
-            };
-            return Err(GreedError::new(&format!(
-                "agent strategy '{name}' can't be backtested: agents call an LLM and the web, \
-                 which can't be replayed. Remove it from the config to backtest the rest"
-            )));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -334,35 +308,6 @@ mod test {
 
     fn no_platform(_: &Config) -> Result<Arc<dyn FinancialPlatform>, GreedError> {
         panic!("this test must not need a live platform")
-    }
-
-    #[test]
-    fn agent_strategies_are_rejected_by_name() {
-        let config = Config {
-            strategies: vec![StrategyConfig::Agent {
-                agent_path: "agents/trader.md".to_string(),
-                properties: crate::config::strategy::StrategyProperties {
-                    name: "momentum-bot".to_string(),
-                    ..Default::default()
-                },
-            }],
-            ..Default::default()
-        };
-
-        let error = reject_unsimulatable(&config).unwrap_err().to_string();
-
-        assert!(error.contains("momentum-bot"), "{error}");
-        assert!(error.contains("can't be backtested"), "{error}");
-    }
-
-    #[test]
-    fn config_file_strategies_are_allowed() {
-        let config = Config {
-            strategies: vec![StrategyConfig::default()],
-            ..Default::default()
-        };
-
-        assert!(reject_unsimulatable(&config).is_ok());
     }
 
     #[tokio::test]

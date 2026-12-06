@@ -49,7 +49,7 @@ PARAMETERS (query string)
                     symbol, with the order count behind each and how many orders were left
                     out (no slippage calculated); same range params and symbols as
                     /history/orders. Positive = worse than the quote seen at submission
-  /init             config_type=greed|strategy|agent (required; no request body)
+  /init             config_type=greed|strategy (required; no request body)
 
 RESPONSES
   GET /ping          {"message":"pong"}

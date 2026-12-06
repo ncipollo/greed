@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Args, Debug)]
 pub struct InitArgs {
-    /// Type of config to generate (greed, strategy, agent)
+    /// Type of config to generate (greed, strategy)
     #[arg(value_name = "TYPE", value_enum)]
     pub config_type: InitConfigType,
 
@@ -16,5 +16,4 @@ pub struct InitArgs {
 pub enum InitConfigType {
     Greed,
     Strategy,
-    Agent,
 }

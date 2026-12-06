@@ -94,8 +94,7 @@ impl GreedRunner {
         // Add assets from config strategy
         config_assets.extend(config.tactics.iter().flat_map(|t| t.assets()));
 
-        // Only runs that record history watch prices. Agent strategies pick their own assets at
-        // runtime, so only the symbols named in configs are recorded.
+        // Only runs that record history watch prices, and only the symbols named in configs.
         let bar_recorder = record_history.then(|| {
             BarRecorder::new(
                 platform.clone(),
@@ -153,8 +152,8 @@ impl GreedRunner {
         let platform_type = config.platform.clone();
         let is_simulated = args.is_simulated;
         let platform = platform::for_type(&platform_type, args.into())?;
-        // Runs that record history also record every order placed, whether it comes from a tactic
-        // or an agent tool, since they all go through this platform.
+        // Runs that record history also record every order placed, whether it comes from a tactic,
+        // since they all go through this platform.
         let platform: Arc<dyn FinancialPlatform> = if record_history {
             Arc::new(OrderRecordingPlatform::new(
                 platform,

@@ -10,8 +10,6 @@ account (the live one, or the paper one with -s).
 USAGE
   greed backtest <CONFIG> [OPTIONS]
   CONFIG is any config that `greed run` accepts (see `greed info config`).
-  Agent strategies cannot be replayed (they call an LLM and the web), so a
-  config containing one is rejected.
 
 OPTIONS
   --starting-cash N        starting buying power of the simulated account

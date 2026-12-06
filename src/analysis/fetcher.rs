@@ -1,7 +1,6 @@
 use crate::analysis::result::BarsResult;
 use crate::analysis::time_range::{FetcherTimeRanges, LONGEST_WINDOW_DAYS};
 use crate::asset::AssetSymbol;
-use crate::clock::{Clock, SystemClock};
 use crate::error::GreedError;
 use crate::platform::bar::bar_request::BarRequest;
 use crate::platform::bar::time_frame::TimeFrame;
@@ -16,10 +15,6 @@ pub struct BarsFetcher {
 }
 
 impl BarsFetcher {
-    pub fn new(platform: Arc<dyn FinancialPlatform>) -> Self {
-        Self::at(platform, SystemClock.now())
-    }
-
     /// Time windows are measured back from `now`.
     pub fn at(platform: Arc<dyn FinancialPlatform>, now: DateTime<Utc>) -> Self {
         BarsFetcher {

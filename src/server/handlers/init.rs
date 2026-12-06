@@ -48,7 +48,6 @@ pub async fn init_handler(
     let (filename, content) = match config_type.as_str() {
         "greed" => ("greed.toml", template::greed_config_template()),
         "strategy" => ("strategy.toml", template::strategy_config_template()),
-        "agent" => ("agent.toml", template::agent_config_template()),
         other => {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
@@ -100,18 +99,6 @@ mod test {
         .0;
         assert_eq!(response.filename, "strategy.toml");
         assert_eq!(response.content, template::strategy_config_template());
-    }
-
-    #[tokio::test]
-    async fn agent_config_type_returns_agent_template() {
-        let response = init_handler(Query(InitQueryParams {
-            config_type: Some("agent".to_string()),
-        }))
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(response.filename, "agent.toml");
-        assert_eq!(response.content, template::agent_config_template());
     }
 
     #[tokio::test]

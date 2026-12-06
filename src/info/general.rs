@@ -2,11 +2,11 @@ pub fn render() -> String {
     r#"GREED: GENERAL USAGE
 
 greed is an automated trading tool. It reads a config describing tactics
-(buy/sell rules) and/or AI agent strategies, then repeatedly evaluates them
+(buy/sell rules) and/or strategy files, then repeatedly evaluates them
 against a brokerage platform (currently Alpaca) on a fixed interval.
 
 COMMANDS
-  greed init <greed|strategy|agent> [PATH]   write a starter config file
+  greed init <greed|strategy> [PATH]   write a starter config file
   greed run <CONFIG> [-s] [--record-history] run the trading loop (blocks forever)
   greed server <CONFIG> [--port PORT] [-s]   run the loop AND serve an HTTP API
   greed status [-f]                          account status (-f adds positions/orders)
