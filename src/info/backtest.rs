@@ -82,6 +82,14 @@ TRACE
   rule and each order that never filled). The .html page adds a chart and
   filters for browsing it.
 
+HTTP
+  `greed server` offers this as `POST /backtest`: the config goes in the JSON body
+  under "config" instead of a path, and the options map to snake_case keys (from,
+  to, days, months, years, starting_cash, fee, slippage_bps, is_simulated,
+  no_backfill). There is no trace, db-path or verbose equivalent; the job result
+  is the summary only. It returns links to poll at `GET /jobs/{id}`. A full
+  request and the response shapes are in `greed info server` and in `GET /routes`.
+
 EXAMPLES
   greed backtest greed.toml --months 6
   greed backtest greed.toml -s --months 6
@@ -103,5 +111,7 @@ mod test {
         assert!(page.contains("STDERR"));
         assert!(page.contains("STDOUT"));
         assert!(page.contains("--no-backfill"));
+        assert!(page.contains("POST /backtest"));
+        assert!(page.contains("greed info server"));
     }
 }

@@ -1,3 +1,4 @@
+use crate::server::examples::{pretty, request_example, response_example};
 use crate::server::routes::ServerRoute;
 use crate::server::DEFAULT_PORT;
 
@@ -26,7 +27,29 @@ ENDPOINTS
         ));
     }
     out.push_str(DETAILS);
+    out.push_str(&request_bodies());
+    out.push_str(TAIL);
     out
+}
+
+/// The JSON request and response examples, rendered from the same source as `GET /routes`.
+fn request_bodies() -> String {
+    let section = |title: &str, route: ServerRoute| {
+        let request = request_example(route).expect("a job route has a request example");
+        let response = response_example(route).expect("a job route has a response example");
+        format!(
+            "  {title}\n{}\n\n  -> 202\n{}\n\n",
+            pretty(&request, 4),
+            pretty(&response, 4)
+        )
+    };
+    let jobs = response_example(ServerRoute::Job).expect("the job route has a response example");
+    format!(
+        "\nREQUEST BODIES (JSON; every option except \"config\" is optional)\n{}{}  GET /jobs/{{id}}: the four shapes a job can be in (pending, running, complete, failed)\n{}\n\n  The same examples are served as data by GET /routes (\"request\" and \"response\" per route).\n  \"config\" is greed's TOML config expressed as JSON; see `greed info config`.\n",
+        section("POST /backtest", ServerRoute::Backtest),
+        section("POST /backfill", ServerRoute::Backfill),
+        pretty(&jobs, 4)
+    )
 }
 
 const DETAILS: &str = r#"
@@ -50,13 +73,15 @@ PARAMETERS (query string)
                     out (no slippage calculated); same range params and symbols as
                     /history/orders. Positive = worse than the quote seen at submission
   /init             config_type=greed|strategy (required; no request body)
-  /backfill         JSON body (required): {"config":{...}} is the greed config as JSON, in the
-                    same shape as its TOML; every symbol it trades is backfilled. Optional:
+  /backfill         JSON body (required; full example under REQUEST BODIES): "config" is the
+                    greed config as JSON, in the same shape as its TOML (see `greed info
+                    config`); every symbol it trades is backfilled. Optional:
                     from, to, days, months, years (same rules as `greed backfill`; default
                     the last year), is_simulated (default false), requests_per_minute.
                     Strategy files the config names are read relative to the directory of
                     the config the server was started with. No dry-run: use the CLI
-  /backtest         JSON body (required): {"config":{...}} as for /backfill. Optional: from, to,
+  /backtest         JSON body (required; full example under REQUEST BODIES): "config" as for
+                    /backfill (see also `greed info backtest`). Optional: from, to,
                     days, months, years (as for `greed backtest`; the range is pinned to explicit
                     times when the request arrives), starting_cash (default 100000), fee,
                     slippage_bps, is_simulated, no_backfill (skip the backfill job and simulate
@@ -91,7 +116,8 @@ RESPONSES
                      a backfill result has total_inserted, requests_made, failed_windows and
                      failure_lines; a backtest result has range, starting_cash, final_value,
                      return_percent, trade_count, unfilled_orders and costs
-  GET /routes        {"routes":[{"method":"GET","path":"/ping","description":"..."}]}
+  GET /routes        {"routes":[{"method":"GET","path":"/ping","description":"..."}]}; routes with
+                     a documented body also carry "request" and/or "response" example JSON
 
 ERRORS
   Every non-2xx response has the JSON body {"message":"..."}:
@@ -104,9 +130,19 @@ EXAMPLES
   curl 'localhost:7777/quote?symbols=VTI,SPY'
   curl 'localhost:7777/history/status?hours=6&interval=5m'
   curl -X POST 'localhost:7777/init?config_type=strategy'
-  curl -X POST localhost:7777/backfill -d @body.json   # {"config":{...},"days":30}
-  curl -X POST localhost:7777/backtest -d @body.json   # {"config":{...},"months":6}
+  curl -X POST localhost:7777/backfill -H 'content-type: application/json' -d @backfill.json
+  curl -X POST localhost:7777/backtest -H 'content-type: application/json' -d @backtest.json
   curl localhost:7777/jobs/<job-id>
+  curl localhost:7777/routes
+"#;
+
+const TAIL: &str = r#"
+EDGE CASES
+  from/to and days/months/years are mutually exclusive: mixing them is a 400.
+  no_backfill makes "backfill" null in the POST /backtest response (one job, not two).
+  Strategy files a config names are read from the directory of the config the server
+  was started with; with none, the request is a 400.
+  A finished job's result is kept about 24 hours; after that /jobs/{id} is a 404.
 "#;
 
 #[cfg(test)]
@@ -125,6 +161,27 @@ mod test {
                 route.path()
             );
         }
+    }
+
+    #[test]
+    fn page_shows_the_full_request_bodies() {
+        let page = render();
+        for route in [ServerRoute::Backtest, ServerRoute::Backfill] {
+            let request = request_example(route).unwrap();
+            assert!(page.contains(&pretty(&request, 4)), "{route:?}");
+        }
+        assert!(page.contains("REQUEST BODIES"));
+        assert!(page.contains("GET /routes"));
+        assert!(!page.contains(r#"{"config":{...}"#));
+    }
+
+    #[test]
+    fn page_documents_the_edge_cases() {
+        let page = render();
+
+        assert!(page.contains("mutually exclusive"));
+        assert!(page.contains("null in the POST /backtest response"));
+        assert!(page.contains("24 hours"));
     }
 
     #[test]

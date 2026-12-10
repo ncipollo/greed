@@ -1,4 +1,5 @@
 mod error;
+pub(crate) mod examples;
 mod handlers;
 mod request;
 mod router;
