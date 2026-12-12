@@ -13,7 +13,12 @@ mod status;
 
 pub use analyze::analyze_handler;
 pub use backfill::backfill_handler;
+#[cfg(test)]
+pub(crate) use backfill::BackfillBody;
 pub use backtest::backtest_handler;
+#[cfg(test)]
+pub(crate) use backtest::BacktestBody;
+pub(crate) use backtest::BacktestLinks;
 pub use history::{
     orders_history_handler, prices_history_handler, slippage_history_handler,
     status_history_handler,

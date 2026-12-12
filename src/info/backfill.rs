@@ -61,6 +61,14 @@ RELATED
   older periods. `greed backtest` backfills missing data automatically before
   simulating; see `greed info backtest`.
 
+HTTP
+  `greed server` offers the --config form as `POST /backfill`: the config goes in
+  the JSON body under "config" instead of a path, and the options map to snake_case
+  keys (from, to, days, months, years, is_simulated, requests_per_minute). There is
+  no dry-run, db-path or symbols form. It returns a link to poll at `GET /jobs/{id}`.
+  A full request and the response shapes are in `greed info server` and in
+  `GET /routes`.
+
 EXAMPLES
   greed backfill VTI SPY --months 3
   greed backfill --config greed.toml --from 2026-01-01 --to 2026-06-30 --dry-run
@@ -80,5 +88,7 @@ mod test {
         assert!(page.contains("backfill_coverage"));
         assert!(page.contains("STDERR"));
         assert!(page.contains("STDOUT"));
+        assert!(page.contains("POST /backfill"));
+        assert!(page.contains("greed info server"));
     }
 }

@@ -1,3 +1,4 @@
+use crate::server::examples::{request_example, response_example};
 use crate::server::handlers::{
     analyze_handler, backfill_handler, backtest_handler, init_handler, job_handler, orders_handler,
     orders_history_handler, ping_handler, prices_history_handler, quote_handler, routes_handler,
@@ -6,6 +7,7 @@ use crate::server::handlers::{
 use crate::server::state::AppState;
 use axum::routing::{get, post, MethodRouter};
 use serde::Serialize;
+use serde_json::Value;
 use std::sync::Arc;
 
 /// Serializable metadata for a single served route, as returned by
@@ -15,6 +17,12 @@ pub struct RouteInfo {
     pub method: &'static str,
     pub path: &'static str,
     pub description: &'static str,
+    /// An example request body, for routes that take one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<Value>,
+    /// An example response body, for routes where one is worth showing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<Value>,
 }
 
 /// Single source of truth for every route the server exposes. The router
@@ -121,7 +129,7 @@ impl ServerRoute {
             ServerRoute::Job => {
                 "Status of a queued backfill or backtest job: pending (with position), running, complete (with result) or failed. Results are kept about 24 hours."
             }
-            ServerRoute::Routes => "Lists every route with method, path, and description.",
+            ServerRoute::Routes => "Lists every route with method, path, description, and example request and response bodies where they apply.",
         }
     }
 
@@ -150,6 +158,8 @@ impl ServerRoute {
             method: self.method(),
             path: self.path(),
             description: self.description(),
+            request: request_example(*self),
+            response: response_example(*self),
         }
     }
 }

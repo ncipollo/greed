@@ -39,6 +39,13 @@ several tactic files.
 
 For a CSV alternative see `greed info config-simple`.
 
+AS JSON (HTTP server)
+  `POST /backfill` and `POST /backtest` take this same structure as JSON under
+  a "config" key: tables become objects, [[tactics]] and [[strategies]] become
+  arrays, same key names and defaults. A complete request is in
+  `greed info server`; the TOML EXAMPLE below is
+  {{"platform":"alpaca","interval":60,"strategies":[...],"tactics":[...]}}.
+
 EXAMPLE
 {EXAMPLE}"#
     )
@@ -55,5 +62,22 @@ mod test {
         assert_eq!(config.interval, 60);
         assert_eq!(config.strategies.len(), 1);
         assert_eq!(config.tactics.len(), 1);
+    }
+
+    #[test]
+    fn example_as_json_is_the_same_config() {
+        let from_toml: Config = toml::from_str(EXAMPLE).unwrap();
+        let json = toml::from_str::<serde_json::Value>(EXAMPLE).unwrap();
+        let from_json: Config = serde_json::from_value(json).unwrap();
+
+        assert_eq!(from_json, from_toml);
+    }
+
+    #[test]
+    fn points_at_the_json_form() {
+        let page = render();
+
+        assert!(page.contains("AS JSON"));
+        assert!(page.contains("greed info server"));
     }
 }
