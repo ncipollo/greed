@@ -1,7 +1,0 @@
-# Fast dev commands: skip compiling DuckDB's C++ source and link a prebuilt
-# libduckdb instead (downloaded once at build time). CI and release builds
-# keep the default `bundled` feature.
-[alias]
-dbuild = "build --no-default-features"
-dclippy = "clippy --no-default-features"
-dtest = "test --no-default-features"

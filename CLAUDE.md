@@ -4,10 +4,10 @@
 Run the following commands after every code change and fix any issues before considering the change complete:
 
 1. `cargo fmt` - Format all code
-2. `cargo dtest` - Run all tests
-3. `cargo dclippy` - Run linter; fix all warnings and errors before completing the change
+2. `cargo test` - Run all tests
+3. `cargo clippy` - Run linter; fix all warnings and errors before completing the change
 
-`dtest`, `dclippy` and `dbuild` (aliases in `.cargo/config.toml`) pass `--no-default-features`, which skips compiling DuckDB's C++ source and links a prebuilt libduckdb downloaded once at build time. Use them for local iteration. Plain `cargo build`/`test`/`clippy` keep the default `bundled` feature and compile DuckDB from source (slow, several GB of disk); CI and release builds use that. Use one `target/` dir; don't create a second one.
+By default DuckDB is not compiled from source: a prebuilt libduckdb is downloaded once at build time. The opt-in `bundled` feature (`--features bundled`) compiles DuckDB's C++ source (slow, several GB of disk); only release builds need it. Use one `target/` dir; don't create a second one.
 
 ## Dependencies
 Always use exact versions for dependencies in `Cargo.toml` (e.g., `"4.5.60"` not `"4"`). Check `Cargo.lock` for the resolved version when pinning.

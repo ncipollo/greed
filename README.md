@@ -38,9 +38,8 @@ Keep `--locked`: it builds with the dependency versions in `Cargo.lock`, includi
 that reads and writes your `greed.duckdb` files. A database created by a newer DuckDB can't be opened
 by an older build.
 
-The default build compiles DuckDB from source (the `bundled` feature), which takes a while. For quicker
-development builds, use `cargo dbuild`, `cargo dtest` or `cargo dclippy`; these disable the `bundled`
-feature and link a prebuilt libduckdb that is downloaded once at build time.
+By default the build downloads a prebuilt libduckdb rather than compiling DuckDB from source. To compile
+DuckDB into the binary instead (slow, but self-contained), add `--features bundled`.
 
 # Running Greed 🚀
 

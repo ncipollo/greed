@@ -11,9 +11,10 @@ version = "0.6.2"
 exclude = ["fixtures/"]
 
 [features]
-default = ["bundled"]
-# Compile DuckDB from source. Disable (--no-default-features) for fast dev
-# builds that link a prebuilt libduckdb downloaded at build time.
+default = []
+# Compile DuckDB from source (slow, several GB of disk). Off by default: the
+# prebuilt libduckdb is downloaded at build time instead. Release builds and
+# fully self-contained binaries use `--features bundled`.
 bundled = ["duckdb/bundled"]
 
 [dependencies]
