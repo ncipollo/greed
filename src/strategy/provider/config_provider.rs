@@ -1,7 +1,7 @@
 use crate::analysis::cache::BarAnalysisCache;
 use crate::asset::AssetSymbol;
 use crate::clock::Timing;
-use crate::config::strategy::StrategyConfig;
+use crate::config::strategy::{StrategyConfig, StrategyProperties};
 use crate::config::tactic::TacticConfig;
 use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
@@ -17,7 +17,7 @@ use std::time::Duration;
 pub struct ConfigStrategyProvider {
     loop_interval: Duration,
     platform: Arc<dyn FinancialPlatform>,
-    strategy_config: StrategyConfig,
+    properties: StrategyProperties,
     tactic_configs: Vec<TacticConfig>,
     timing: Timing,
     bar_cache: Arc<BarAnalysisCache>,
@@ -43,14 +43,29 @@ impl ConfigStrategyProvider {
         strategy_config: StrategyConfig,
     ) -> Result<Self, GreedError> {
         let tactic_configs = read_tactics_from_config(&config_path, &strategy_config).await?;
-        Ok(Self {
+        Ok(Self::from_tactics(
             loop_interval,
             platform,
-            strategy_config,
+            strategy_config.properties(),
+            tactic_configs,
+        ))
+    }
+
+    /// A provider for tactics already in hand, like the top-level tactics of a config.
+    pub fn from_tactics(
+        loop_interval: Duration,
+        platform: Arc<dyn FinancialPlatform>,
+        properties: StrategyProperties,
+        tactic_configs: Vec<TacticConfig>,
+    ) -> Self {
+        Self {
+            loop_interval,
+            platform,
+            properties,
             tactic_configs,
             timing: Timing::default(),
             bar_cache: Default::default(),
-        })
+        }
     }
 }
 
@@ -64,7 +79,7 @@ impl StrategyRunnerProvider for ConfigStrategyProvider {
                 TacticRunner::with_clock(
                     tactic_config.clone(),
                     self.platform.clone(),
-                    self.strategy_config.properties(),
+                    self.properties.clone(),
                     self.timing.clock.clone(),
                     self.bar_cache.clone(),
                 )
@@ -72,7 +87,7 @@ impl StrategyRunnerProvider for ConfigStrategyProvider {
             .collect();
         let strategy_runner = TacticStrategyRunner::with_pacer(
             self.loop_interval,
-            self.strategy_config.properties().clone(),
+            self.properties.clone(),
             tactic_runners,
             self.timing.pacer.clone(),
         );
@@ -128,6 +143,27 @@ mod tests {
         assert_eq!(assets.len(), 2);
         assert!(assets.contains(&AssetSymbol::new("VTI")));
         assert!(assets.contains(&AssetSymbol::new("UVXY")));
+    }
+
+    #[tokio::test]
+    async fn from_tactics_provides_given_tactics() {
+        let tactics = fixture::config("config_single_tactic.toml").await.tactics;
+        let provider = ConfigStrategyProvider::from_tactics(
+            Duration::from_secs(1),
+            NoOpPlatform::arc(),
+            Default::default(),
+            tactics,
+        );
+        let runner = provider
+            .provide_strategy_runner()
+            .await
+            .expect("should return runner");
+        let strategy_runner = runner
+            .as_any()
+            .downcast_ref::<TacticStrategyRunner>()
+            .expect("should be TacticStrategyRunner");
+        assert_eq!(strategy_runner.tactic_runner_count(), 1);
+        assert_eq!(provider.config_assets(), vec![AssetSymbol::new("VTI")]);
     }
 
     async fn provider_for_config(config_name: &str) -> ConfigStrategyProvider {

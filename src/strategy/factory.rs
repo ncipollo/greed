@@ -1,6 +1,6 @@
 use crate::analysis::cache::BarAnalysisCache;
 use crate::clock::Timing;
-use crate::config::strategy::StrategyConfig;
+use crate::config::strategy::{StrategyConfig, StrategyProperties};
 use crate::config::Config;
 use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
@@ -54,7 +54,23 @@ impl<'a> StrategyProviderFactory<'a> {
             let provider = self.provider_for_strategy_config(strategy_config).await?;
             providers.push(provider);
         }
+        // Top-level tactics run last, as a nameless strategy that takes the whole portfolio.
+        if !self.config.tactics.is_empty() {
+            let provider = ConfigStrategyProvider::from_tactics(
+                self.loop_interval(),
+                self.platform.clone(),
+                StrategyProperties::default(),
+                self.config.tactics.clone(),
+            )
+            .with_timing(self.timing.clone())
+            .with_bar_cache(self.bar_cache.clone());
+            providers.push(Box::new(provider));
+        }
         Ok(providers)
+    }
+
+    fn loop_interval(&self) -> Duration {
+        Duration::from_secs(self.config.interval)
     }
 
     async fn provider_for_strategy_config(
@@ -63,7 +79,7 @@ impl<'a> StrategyProviderFactory<'a> {
     ) -> Result<Box<dyn StrategyRunnerProvider>, GreedError> {
         let provider = ConfigStrategyProvider::new(
             self.config_path.clone(),
-            Duration::from_secs(self.config.interval),
+            self.loop_interval(),
             self.platform.clone(),
             strategy_config,
         )
@@ -71,5 +87,48 @@ impl<'a> StrategyProviderFactory<'a> {
         .with_timing(self.timing.clone())
         .with_bar_cache(self.bar_cache.clone());
         Ok(Box::new(provider))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::AssetSymbol;
+    use crate::fixture;
+    use crate::platform::noop::NoOpPlatform;
+    use crate::strategy::runner::TacticStrategyRunner;
+
+    async fn providers_for(config_name: &str) -> Vec<Box<dyn StrategyRunnerProvider>> {
+        let config = fixture::config(config_name).await;
+        let platform = NoOpPlatform::arc();
+        StrategyProviderFactory::new(&config, fixture::path(config_name), &platform)
+            .create_providers()
+            .await
+            .expect("should create providers")
+    }
+
+    #[tokio::test]
+    async fn no_strategies_or_tactics_creates_no_providers() {
+        assert!(providers_for("config_minimal.toml").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn top_level_tactics_get_their_own_provider() {
+        let providers = providers_for("config_single_tactic.toml").await;
+        assert_eq!(providers.len(), 1);
+        let runner = providers[0].provide_strategy_runner().await.unwrap();
+        let runner = runner
+            .as_any()
+            .downcast_ref::<TacticStrategyRunner>()
+            .expect("should be TacticStrategyRunner");
+        assert_eq!(runner.tactic_runner_count(), 1);
+        assert_eq!(runner.loop_interval(), Duration::from_secs(300));
+    }
+
+    #[tokio::test]
+    async fn top_level_tactics_come_after_strategies() {
+        let providers = providers_for("config_strategic.toml").await;
+        assert_eq!(providers.len(), 4);
+        assert_eq!(providers[3].config_assets(), vec![AssetSymbol::new("SPY")]);
     }
 }
