@@ -1,9 +1,6 @@
-use crate::analysis::cache::BarAnalysisCache;
 use crate::asset::AssetSymbol;
-use crate::clock::{Pacer, Timing};
+use crate::clock::Pacer;
 use crate::config::strategy::StrategyProperties;
-use crate::config::Config;
-use crate::platform::FinancialPlatform;
 use crate::tactic::TacticRunner;
 use async_trait::async_trait;
 use log::{info, warn};
@@ -42,43 +39,13 @@ impl TacticStrategyRunner {
     }
 
     #[cfg(test)]
-    pub fn from_config(config: &Config, platform: &Arc<dyn FinancialPlatform>) -> Self {
-        Self::from_config_with_timing(config, platform, &Timing::default(), &Default::default())
-    }
-
-    pub fn from_config_with_timing(
-        config: &Config,
-        platform: &Arc<dyn FinancialPlatform>,
-        timing: &Timing,
-        bar_cache: &Arc<BarAnalysisCache>,
-    ) -> Self {
-        let loop_interval = Duration::from_secs(config.interval);
-
-        let tactic_runners = config
-            .tactics
-            .clone()
-            .into_iter()
-            .map(|tactic_config| {
-                TacticRunner::with_clock(
-                    tactic_config.clone(),
-                    platform.clone(),
-                    Default::default(),
-                    timing.clock.clone(),
-                    bar_cache.clone(),
-                )
-            })
-            .collect();
-        Self::with_pacer(
-            loop_interval,
-            Default::default(),
-            tactic_runners,
-            timing.pacer.clone(),
-        )
+    pub fn tactic_runner_count(&self) -> usize {
+        self.tactic_runners.len()
     }
 
     #[cfg(test)]
-    pub fn tactic_runner_count(&self) -> usize {
-        self.tactic_runners.len()
+    pub fn loop_interval(&self) -> Duration {
+        self.loop_interval
     }
 }
 
@@ -101,30 +68,5 @@ impl StrategyRunner for TacticStrategyRunner {
     #[cfg(test)]
     fn as_any(&self) -> &dyn Any {
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fixture;
-    use crate::platform::noop::NoOpPlatform;
-
-    #[tokio::test]
-    async fn from_config_empty_tactics() {
-        let config = fixture::config("config_minimal.toml").await;
-        let platform = NoOpPlatform::arc();
-        let runner = TacticStrategyRunner::from_config(&config, &platform);
-        assert_eq!(runner.loop_interval, Duration::from_secs(60));
-        assert_eq!(runner.tactic_runner_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn from_config_with_tactics() {
-        let config = fixture::config("config_single_tactic.toml").await;
-        let platform = NoOpPlatform::arc();
-        let runner = TacticStrategyRunner::from_config(&config, &platform);
-        assert_eq!(runner.loop_interval, Duration::from_secs(300));
-        assert_eq!(runner.tactic_runner_count(), 1);
     }
 }

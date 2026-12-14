@@ -14,7 +14,7 @@ use crate::run::order_reconciler::OrderReconciler;
 use crate::run::order_recorder::OrderRecordingPlatform;
 use crate::strategy::factory::StrategyProviderFactory;
 use crate::strategy::provider::StrategyRunnerProvider;
-use crate::strategy::runner::{StrategyRunner, TacticStrategyRunner};
+use crate::strategy::runner::StrategyRunner;
 use itertools::Itertools;
 use log::warn;
 use std::ffi::OsStr;
@@ -36,7 +36,6 @@ pub struct GreedRunnerArgs {
 
 pub struct GreedRunner {
     run_interval: u64,
-    config_strategy: Box<dyn StrategyRunner>,
     strategy_providers: Vec<Box<dyn StrategyRunnerProvider>>,
     config_assets: Vec<AssetSymbol>,
     platform: Arc<dyn FinancialPlatform>,
@@ -78,9 +77,6 @@ impl GreedRunner {
     ) -> Result<Self, GreedError> {
         // One cache for every tactic, top-level or from a strategy, however long its runner lives.
         let bar_cache = Arc::new(BarAnalysisCache::default());
-        let config_strategy = Box::new(TacticStrategyRunner::from_config_with_timing(
-            &config, &platform, &timing, &bar_cache,
-        ));
         let factory = StrategyProviderFactory::new(&config, config_path, &platform)
             .with_timing(timing.clone())
             .with_bar_cache(bar_cache);
@@ -91,8 +87,6 @@ impl GreedRunner {
         for provider in &strategy_providers {
             config_assets.extend(provider.config_assets());
         }
-        // Add assets from config strategy
-        config_assets.extend(config.tactics.iter().flat_map(|t| t.assets()));
 
         // Only runs that record history watch prices, and only the symbols named in configs.
         let bar_recorder = record_history.then(|| {
@@ -108,7 +102,6 @@ impl GreedRunner {
 
         Ok(Self {
             run_interval: config.interval,
-            config_strategy,
             strategy_providers,
             config_assets,
             platform,
@@ -215,8 +208,6 @@ impl GreedRunner {
             let _ = runner.run(&self.config_assets).await;
             self.timing.pacer.pause(loop_interval).await;
         }
-        // Run the general strategy from the top level config
-        self.config_strategy.run(&self.config_assets).await;
     }
 
     async fn provide_strategy_runners(&self) -> Result<Vec<Box<dyn StrategyRunner>>, GreedError> {
