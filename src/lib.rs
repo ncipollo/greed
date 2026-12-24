@@ -59,7 +59,7 @@ pub async fn greed_loop(args: GreedRunnerArgs) -> Result<(), GreedError> {
         args.record_history,
     )
     .await?;
-    let runner = GreedRunner::from_args(args, db_path).await?;
+    let mut runner = GreedRunner::from_args(args, db_path).await?;
     runner.run_loop().await;
     Ok(())
 }
@@ -77,7 +77,7 @@ pub async fn greed_server_loop(args: GreedRunnerArgs, addr: SocketAddr) -> Resul
     let is_simulated = args.is_simulated;
     let config_path = args.config_path.clone();
 
-    let (runner, platform_type, platform) =
+    let (mut runner, platform_type, platform) =
         GreedRunner::from_args_with_platform(args, db_path.clone()).await?;
     let state = Arc::new(
         server::AppState::new(platform_type, is_simulated, platform, db_path)
