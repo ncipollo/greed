@@ -37,7 +37,6 @@ pub struct GreedRunnerArgs {
 pub struct GreedRunner {
     run_interval: u64,
     strategy_providers: Vec<Box<dyn StrategyRunnerProvider>>,
-    config_assets: Vec<AssetSymbol>,
     platform: Arc<dyn FinancialPlatform>,
     bar_recorder: Option<BarRecorder>,
     order_reconciler: Option<OrderReconciler>,
@@ -82,20 +81,9 @@ impl GreedRunner {
             .with_bar_cache(bar_cache);
         let strategy_providers = factory.create_providers().await?;
 
-        // Accumulate assets from all providers
-        let mut config_assets = Vec::new();
-        for provider in &strategy_providers {
-            config_assets.extend(provider.config_assets());
-        }
-
         // Only runs that record history watch prices, and only the symbols named in configs.
-        let bar_recorder = record_history.then(|| {
-            BarRecorder::new(
-                platform.clone(),
-                db_path.clone(),
-                config_assets.iter().cloned().unique().collect(),
-            )
-        });
+        let bar_recorder =
+            record_history.then(|| BarRecorder::new(platform.clone(), db_path.clone()));
 
         let order_reconciler =
             record_history.then(|| OrderReconciler::new(platform.clone(), db_path.clone()));
@@ -103,7 +91,6 @@ impl GreedRunner {
         Ok(Self {
             run_interval: config.interval,
             strategy_providers,
-            config_assets,
             platform,
             bar_recorder,
             order_reconciler,
@@ -203,11 +190,23 @@ impl GreedRunner {
                 return;
             }
         };
+        // Read the symbols only once every provider is up to date, so that no strategy runs
+        // against a list that is missing another's symbols.
+        let config_assets = self.config_assets();
         // Run each strategy runner
         for runner in strategy_runners {
-            let _ = runner.run(&self.config_assets).await;
+            let _ = runner.run(&config_assets).await;
             self.timing.pacer.pause(loop_interval).await;
         }
+    }
+
+    /// The symbols named by any provider's config, as of now.
+    fn config_assets(&self) -> Vec<AssetSymbol> {
+        self.strategy_providers
+            .iter()
+            .flat_map(|provider| provider.config_assets())
+            .unique()
+            .collect()
     }
 
     async fn provide_strategy_runners(&self) -> Result<Vec<Box<dyn StrategyRunner>>, GreedError> {
@@ -233,7 +232,9 @@ impl GreedRunner {
             reconciler.reconcile().await;
         }
         if let Some(recorder) = &self.bar_recorder {
-            recorder.record(self.timing.clock.now()).await;
+            recorder
+                .record(&self.config_assets(), self.timing.clock.now())
+                .await;
         }
     }
 
@@ -265,15 +266,20 @@ mod test {
     use crate::config::strategy::StrategyConfig;
     use crate::config::Config;
     use crate::db::bootstrap_at;
+    use crate::error::GreedError;
     use crate::fixture;
     use crate::platform::account::Account;
     use crate::platform::quote::Quote;
     use crate::platform::MockPlatform;
     use crate::run::GreedRunner;
+    use crate::strategy::provider::StrategyRunnerProvider;
+    use crate::strategy::runner::StrategyRunner;
+    use async_trait::async_trait;
     use chrono::{TimeZone, Utc};
     use duckdb::Connection;
+    use std::any::Any;
     use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -461,6 +467,67 @@ mod test {
         assert_eq!(table_row_count(&db_path, "stock_bars"), 0);
         assert_eq!(table_row_count(&db_path, "backfill_coverage"), 0);
         std::fs::remove_file(&db_path).ok();
+    }
+
+    /// A provider whose config gains a symbol every time it is asked for a runner.
+    #[derive(Default)]
+    struct GrowingProvider {
+        assets: Mutex<Vec<AssetSymbol>>,
+        seen: Arc<Mutex<Vec<Vec<AssetSymbol>>>>,
+    }
+
+    struct SpyRunner(Arc<Mutex<Vec<Vec<AssetSymbol>>>>);
+
+    #[async_trait(?Send)]
+    impl StrategyRunner for SpyRunner {
+        async fn run(&self, config_assets: &[AssetSymbol]) {
+            self.0.lock().unwrap().push(config_assets.to_vec());
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    #[async_trait]
+    impl StrategyRunnerProvider for GrowingProvider {
+        async fn provide_strategy_runner(&self) -> Result<Box<dyn StrategyRunner>, GreedError> {
+            let mut assets = self.assets.lock().unwrap();
+            let symbol = ["VTI", "SPY"][assets.len()];
+            assets.push(AssetSymbol::new(symbol));
+            Ok(Box::new(SpyRunner(self.seen.clone())))
+        }
+
+        fn config_assets(&self) -> Vec<AssetSymbol> {
+            self.assets.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn strategies_see_the_symbols_as_of_each_tick() {
+        let mut runner = GreedRunner::new(
+            Config::default(),
+            PathBuf::from("unused.toml"),
+            MockPlatform::new().arc(),
+            PathBuf::from("unused.duckdb"),
+            false,
+        )
+        .await
+        .expect("runner should build");
+        let first = GrowingProvider::default();
+        let second = GrowingProvider::default();
+        let seen = first.seen.clone();
+        runner.strategy_providers = vec![Box::new(first), Box::new(second)];
+
+        runner.evaluate_strategies(Duration::ZERO).await;
+        runner.evaluate_strategies(Duration::ZERO).await;
+
+        let vti = AssetSymbol::new("VTI");
+        let spy = AssetSymbol::new("SPY");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![vec![vti.clone()], vec![vti, spy]]
+        );
     }
 
     fn table_row_count(db_path: &PathBuf, table: &str) -> i64 {
