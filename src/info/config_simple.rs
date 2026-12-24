@@ -24,6 +24,9 @@ COLUMNS (header row required)
 When loaded directly as the main config it behaves like a TOML config with
 platform "alpaca" and interval 5 seconds.
 
+A CSV strategy file is reloaded whenever it changes while greed is running,
+with no setting needed (see `greed info config`).
+
 EXAMPLE
 {EXAMPLE}"#
     )

@@ -6,6 +6,7 @@ use crate::error::GreedError;
 use crate::platform::FinancialPlatform;
 use crate::strategy::provider::config_provider::ConfigStrategyProvider;
 use crate::strategy::provider::StrategyRunnerProvider;
+use crate::strategy::reload::ReloadPolicy;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +17,7 @@ pub struct StrategyProviderFactory<'a> {
     platform: &'a Arc<dyn FinancialPlatform>,
     timing: Timing,
     bar_cache: Arc<BarAnalysisCache>,
+    reload_policy: ReloadPolicy,
 }
 
 impl<'a> StrategyProviderFactory<'a> {
@@ -30,6 +32,9 @@ impl<'a> StrategyProviderFactory<'a> {
             platform,
             timing: Timing::default(),
             bar_cache: Default::default(),
+            reload_policy: ReloadPolicy::OnChange {
+                toml: config.reload_on_change,
+            },
         }
     }
 
@@ -42,6 +47,12 @@ impl<'a> StrategyProviderFactory<'a> {
     /// Has every config strategy it creates share `bar_cache`.
     pub fn with_bar_cache(mut self, bar_cache: Arc<BarAnalysisCache>) -> Self {
         self.bar_cache = bar_cache;
+        self
+    }
+
+    /// Keeps every strategy it creates on the files as first read.
+    pub fn without_reload(mut self) -> Self {
+        self.reload_policy = ReloadPolicy::Never;
         self
     }
 
@@ -82,6 +93,7 @@ impl<'a> StrategyProviderFactory<'a> {
             self.loop_interval(),
             self.platform.clone(),
             strategy_config,
+            self.reload_policy,
         )
         .await?
         .with_timing(self.timing.clone())

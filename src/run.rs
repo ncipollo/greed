@@ -74,11 +74,37 @@ impl GreedRunner {
         record_history: bool,
         timing: Timing,
     ) -> Result<Self, GreedError> {
+        Self::build(
+            config,
+            config_path,
+            platform,
+            db_path,
+            record_history,
+            timing,
+            true,
+        )
+        .await
+    }
+
+    async fn build(
+        config: Config,
+        config_path: PathBuf,
+        platform: Arc<dyn FinancialPlatform>,
+        db_path: PathBuf,
+        record_history: bool,
+        timing: Timing,
+        allow_reload: bool,
+    ) -> Result<Self, GreedError> {
         // One cache for every tactic, top-level or from a strategy, however long its runner lives.
         let bar_cache = Arc::new(BarAnalysisCache::default());
         let factory = StrategyProviderFactory::new(&config, config_path, &platform)
             .with_timing(timing.clone())
             .with_bar_cache(bar_cache);
+        let factory = if allow_reload {
+            factory
+        } else {
+            factory.without_reload()
+        };
         let strategy_providers = factory.create_providers().await?;
 
         // Only runs that record history watch prices, and only the symbols named in configs.
@@ -101,14 +127,16 @@ impl GreedRunner {
     }
 
     /// A runner for simulations: it can only talk to the given backtest platform, and it has no
-    /// database or history recording at all, so a simulation can't write anything down.
+    /// database or history recording at all, so a simulation can't write anything down. It never
+    /// reloads configs, so one config applies to the whole run.
     pub async fn for_simulation(
         config: Config,
         config_path: PathBuf,
         platform: Arc<BacktestPlatform>,
         timing: Timing,
     ) -> Result<Self, GreedError> {
-        Self::with_timing(config, config_path, platform, PathBuf::new(), false, timing).await
+        let db_path = PathBuf::new();
+        Self::build(config, config_path, platform, db_path, false, timing, false).await
     }
 
     pub async fn from_args(
