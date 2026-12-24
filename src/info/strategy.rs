@@ -25,6 +25,9 @@ KEYS
 
 Relative paths are resolved against the main config file.
 
+CSV strategy files are reloaded when they change. TOML strategy files are too
+if the main config sets `reload_on_change = true` (see `greed info config`).
+
 EXAMPLE
 {EXAMPLE}"#
     )

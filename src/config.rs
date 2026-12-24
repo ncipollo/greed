@@ -23,6 +23,9 @@ pub struct Config {
     pub tactics: Vec<TacticConfig>,
     #[serde(default = "default_interval")]
     pub interval: u64,
+    /// Reload TOML config files when they change. CSV files always do.
+    #[serde(default)]
+    pub reload_on_change: bool,
 }
 
 fn default_interval() -> u64 {
@@ -56,6 +59,7 @@ mod test {
             strategies: vec![],
             tactics: vec![],
             interval: 0,
+            reload_on_change: false,
         };
 
         assert_eq!(default, expected)
@@ -69,6 +73,7 @@ mod test {
             strategies: vec![],
             tactics: vec![],
             interval: 60,
+            reload_on_change: false,
         };
         assert_eq!(expected, config)
     }
@@ -102,6 +107,7 @@ mod test {
                 },
             }],
             interval: 300,
+            reload_on_change: false,
         };
         assert_eq!(expected, config)
     }
@@ -159,6 +165,7 @@ mod test {
                 },
             ],
             interval: 300,
+            reload_on_change: false,
         };
         assert_eq!(expected, config)
     }
@@ -214,6 +221,7 @@ mod test {
                 },
             }],
             interval: 5,
+            reload_on_change: false,
         };
         assert_eq!(config, expected)
     }

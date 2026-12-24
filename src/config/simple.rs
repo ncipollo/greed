@@ -26,6 +26,7 @@ impl From<SimpleConfig> for Config {
             strategies: vec![],
             tactics: value.tactics.into_iter().map(Into::into).collect(),
             interval: 5,
+            reload_on_change: false,
         }
     }
 }
@@ -79,6 +80,7 @@ mod test {
             strategies: vec![],
             tactics: vec![],
             interval: 5,
+            reload_on_change: false,
         };
         assert_eq!(expected, Config::from(simple_config))
     }
@@ -107,6 +109,7 @@ mod test {
                 simple_tactic_2.clone().into(),
             ],
             interval: 5,
+            reload_on_change: false,
         };
         assert_eq!(
             expected,
