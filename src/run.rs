@@ -3,7 +3,6 @@ use crate::asset::AssetSymbol;
 use crate::backtest::BacktestPlatform;
 use crate::clock::Timing;
 use crate::config::platform::PlatformType;
-use crate::config::simple::SimpleConfig;
 use crate::config::Config;
 use crate::db;
 use crate::error::GreedError;
@@ -14,10 +13,11 @@ use crate::run::order_reconciler::OrderReconciler;
 use crate::run::order_recorder::OrderRecordingPlatform;
 use crate::strategy::factory::StrategyProviderFactory;
 use crate::strategy::provider::StrategyRunnerProvider;
+use crate::strategy::reader::read_config_from_path;
+use crate::strategy::reload::{log_symbol_changes, FileWatch, ReloadPolicy};
 use crate::strategy::runner::StrategyRunner;
 use itertools::Itertools;
-use log::warn;
-use std::ffi::OsStr;
+use log::{info, warn};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +43,19 @@ pub struct GreedRunner {
     db_path: PathBuf,
     record_history: bool,
     timing: Timing,
+    bar_cache: Arc<BarAnalysisCache>,
+    platform_type: PlatformType,
+    config_reload: Option<ConfigReload>,
+}
+
+/// What it takes to follow changes to the main config file.
+struct ConfigReload {
+    watch: FileWatch,
+    /// The `reload_on_change` setting of the config in use.
+    opted_in: bool,
+    /// Set when a changed config couldn't be applied, so that it is tried again even if the main
+    /// file stays as it is: the fix may be in a strategy file.
+    retry: bool,
 }
 
 impl GreedRunner {
@@ -99,7 +112,7 @@ impl GreedRunner {
         let bar_cache = Arc::new(BarAnalysisCache::default());
         let factory = StrategyProviderFactory::new(&config, config_path, &platform)
             .with_timing(timing.clone())
-            .with_bar_cache(bar_cache);
+            .with_bar_cache(bar_cache.clone());
         let factory = if allow_reload {
             factory
         } else {
@@ -123,7 +136,22 @@ impl GreedRunner {
             db_path,
             record_history,
             timing,
+            bar_cache,
+            platform_type: config.platform,
+            config_reload: None,
         })
+    }
+
+    /// Follows changes to the main config if it is opted in, which a CSV file always is.
+    /// `watch` must have been created before the config was read.
+    fn following(mut self, watch: FileWatch, opted_in: bool) -> Self {
+        let policy = ReloadPolicy::OnChange { toml: opted_in };
+        self.config_reload = policy.watches(watch.path()).then_some(ConfigReload {
+            watch,
+            opted_in,
+            retry: false,
+        });
+        self
     }
 
     /// A runner for simulations: it can only talk to the given backtest platform, and it has no
@@ -156,7 +184,9 @@ impl GreedRunner {
     ) -> Result<(GreedRunner, PlatformType, Arc<dyn FinancialPlatform>), GreedError> {
         let config_path = args.config_path.clone();
         let record_history = args.record_history;
-        let config = GreedRunner::read_config(&args).await?;
+        let watch = FileWatch::new(config_path.clone());
+        let config = read_config_from_path(&config_path).await?;
+        let reload_on_change = config.reload_on_change;
         let platform_type = config.platform.clone();
         let is_simulated = args.is_simulated;
         let platform = platform::for_type(&platform_type, args.into())?;
@@ -178,26 +208,72 @@ impl GreedRunner {
             db_path,
             record_history,
         )
-        .await?;
+        .await?
+        .following(watch, reload_on_change);
         Ok((runner, platform_type, platform))
     }
 
-    async fn read_config(args: &GreedRunnerArgs) -> Result<Config, GreedError> {
-        let ext = args.config_path.extension();
-        if Some(OsStr::new("csv")) == ext {
-            let simple_config = SimpleConfig::from_path(&args.config_path).await?;
-            Ok(simple_config.into())
-        } else {
-            Config::from_path(&args.config_path).await
-        }
-    }
-
-    pub async fn run_loop(&self) {
-        let loop_interval = Duration::from_secs(self.run_interval);
+    pub async fn run_loop(&mut self) {
         loop {
+            self.reload_config_if_changed().await;
+            let loop_interval = Duration::from_secs(self.run_interval);
             self.run_tick(loop_interval).await;
             self.timing.pacer.pause(loop_interval).await;
         }
+    }
+
+    /// Applies a changed main config: its interval, strategies and top-level tactics. It is
+    /// applied whole or not at all.
+    async fn reload_config_if_changed(&mut self) {
+        let Some(reload) = &mut self.config_reload else {
+            return;
+        };
+        let changed = reload.watch.changed();
+        if !changed && !reload.retry {
+            return;
+        }
+        reload.retry = false;
+        let path = reload.watch.path().to_path_buf();
+        let config = match read_config_from_path(&path).await {
+            Ok(config) => config,
+            Err(e) => {
+                warn!(
+                    "failed to reload {}, keeping the last good version: {e}",
+                    path.display()
+                );
+                return;
+            }
+        };
+        // Once opted out, only an edit that opts back in is applied.
+        let csv_only = ReloadPolicy::OnChange { toml: false };
+        if !reload.opted_in && !config.reload_on_change && !csv_only.watches(&path) {
+            return;
+        }
+        let providers = StrategyProviderFactory::new(&config, path.clone(), &self.platform)
+            .with_timing(self.timing.clone())
+            .with_bar_cache(self.bar_cache.clone())
+            .create_providers()
+            .await;
+        let providers = match providers {
+            Ok(providers) => providers,
+            Err(e) => {
+                reload.retry = true;
+                warn!(
+                    "failed to apply {}, keeping the last good version: {e}",
+                    path.display()
+                );
+                return;
+            }
+        };
+        reload.opted_in = config.reload_on_change;
+        info!("♻️ reloaded {}", path.display());
+        if config.platform != self.platform_type {
+            warn!("the platform can't change while running; restart greed to apply it");
+        }
+        let before = self.config_assets();
+        self.strategy_providers = providers;
+        self.run_interval = config.interval;
+        log_symbol_changes(&before, &self.config_assets());
     }
 
     async fn run_tick(&self, loop_interval: Duration) {
@@ -301,7 +377,9 @@ mod test {
     use crate::platform::MockPlatform;
     use crate::run::GreedRunner;
     use crate::strategy::provider::StrategyRunnerProvider;
-    use crate::strategy::runner::StrategyRunner;
+    use crate::strategy::reader::read_config_from_path;
+    use crate::strategy::reload::FileWatch;
+    use crate::strategy::runner::{StrategyRunner, TacticStrategyRunner};
     use async_trait::async_trait;
     use chrono::{TimeZone, Utc};
     use duckdb::Connection;
@@ -556,6 +634,146 @@ mod test {
             *seen.lock().unwrap(),
             vec![vec![vti.clone()], vec![vti, spy]]
         );
+    }
+
+    #[tokio::test]
+    async fn reload_applies_tactics_strategies_and_interval() {
+        let dir = ConfigDir::new();
+        dir.write("greed.toml", &main_config(60, true, ""));
+        let mut runner = dir.runner("greed.toml").await;
+        assert!(runner.config_assets().is_empty());
+
+        dir.write("strategy.toml", &tactic("SPY"));
+        let added = format!(
+            "[[strategies]]\npath = \"strategy.toml\"\n{}",
+            tactic("VTI")
+        );
+        dir.write("greed.toml", &main_config(5, true, &added));
+        runner.reload_config_if_changed().await;
+
+        assert_eq!(runner.run_interval, 5);
+        assert_eq!(
+            runner.config_assets(),
+            vec![AssetSymbol::new("SPY"), AssetSymbol::new("VTI")]
+        );
+        for provider in &runner.strategy_providers {
+            let provided = provider.provide_strategy_runner().await.unwrap();
+            let provided = provided
+                .as_any()
+                .downcast_ref::<TacticStrategyRunner>()
+                .unwrap();
+            assert_eq!(provided.loop_interval(), Duration::from_secs(5));
+        }
+    }
+
+    #[tokio::test]
+    async fn reload_waits_for_a_missing_strategy_file() {
+        let dir = ConfigDir::new();
+        dir.write("greed.toml", &main_config(60, true, &tactic("VTI")));
+        let mut runner = dir.runner("greed.toml").await;
+
+        let strategy = "[[strategies]]\npath = \"strategy.toml\"\n";
+        dir.write("greed.toml", &main_config(5, true, strategy));
+        runner.reload_config_if_changed().await;
+        assert_eq!(runner.run_interval, 60);
+        assert_eq!(runner.config_assets(), vec![AssetSymbol::new("VTI")]);
+
+        dir.write("strategy.toml", &tactic("SPY"));
+        runner.reload_config_if_changed().await;
+        assert_eq!(runner.run_interval, 5);
+        assert_eq!(runner.config_assets(), vec![AssetSymbol::new("SPY")]);
+    }
+
+    #[tokio::test]
+    async fn reload_needs_opting_in() {
+        let dir = ConfigDir::new();
+        dir.write("greed.toml", &main_config(60, false, ""));
+        let mut runner = dir.runner("greed.toml").await;
+
+        dir.write("greed.toml", &main_config(5, true, ""));
+        runner.reload_config_if_changed().await;
+
+        assert_eq!(runner.run_interval, 60);
+    }
+
+    #[tokio::test]
+    async fn opting_out_stops_reloads_until_opting_back_in() {
+        let dir = ConfigDir::new();
+        dir.write("greed.toml", &main_config(60, true, ""));
+        let mut runner = dir.runner("greed.toml").await;
+
+        for (interval, opted_in, expected) in [(5, false, 5), (7, false, 5), (900, true, 900)] {
+            dir.write(
+                "greed.toml",
+                &main_config(interval, opted_in, &tactic("VTI")),
+            );
+            runner.reload_config_if_changed().await;
+            assert_eq!(runner.run_interval, expected);
+            // Keeps the next write distinct by size even on a coarse clock.
+            dir.write("greed.toml", &main_config(interval, opted_in, ""));
+            runner.reload_config_if_changed().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn csv_main_config_reloads_without_opting_in() {
+        let header = "asset,amount,buy,sell,skip\n";
+        let dir = ConfigDir::new();
+        dir.write("greed.csv", &format!("{header}VTI,50,5,1,false\n"));
+        let mut runner = dir.runner("greed.csv").await;
+
+        dir.write("greed.csv", &format!("{header}BRK.B,50,5,1,false\n"));
+        runner.reload_config_if_changed().await;
+
+        assert_eq!(runner.config_assets(), vec![AssetSymbol::new("BRK.B")]);
+    }
+
+    struct ConfigDir(PathBuf);
+
+    impl ConfigDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("greed_config_{}", Uuid::new_v4()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, name: &str, contents: &str) {
+            std::fs::write(self.0.join(name), contents).unwrap();
+        }
+
+        /// A runner following `name` the way one built from the command line does.
+        async fn runner(&self, name: &str) -> GreedRunner {
+            let path = self.0.join(name);
+            let watch = FileWatch::new(path.clone());
+            let config = read_config_from_path(&path).await.unwrap();
+            let opted_in = config.reload_on_change;
+            GreedRunner::new(
+                config,
+                path,
+                MockPlatform::new().arc(),
+                PathBuf::from("unused.duckdb"),
+                false,
+            )
+            .await
+            .expect("runner should build")
+            .following(watch, opted_in)
+        }
+    }
+
+    impl Drop for ConfigDir {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    fn main_config(interval: u64, reload_on_change: bool, rest: &str) -> String {
+        format!("interval = {interval}\nreload_on_change = {reload_on_change}\n{rest}")
+    }
+
+    fn tactic(symbol: &str) -> String {
+        format!(
+            "[[tactics]]\nname = \"t\"\n[tactics.buy]\nfor = {{ stock = \"{symbol}\" }}\nwhen = {{ below_median_percent = 5.0 }}\ndo = {{ buy_percent = 10.0 }}\n"
+        )
     }
 
     fn table_row_count(db_path: &PathBuf, table: &str) -> i64 {

@@ -88,7 +88,7 @@ The following columns are supported:
 * `skip`: If true, this row will be skipped. This can be useful if your sheet has rows which you don't intend to be part
   of the configuration.
 
-CSV strategy files are reloaded when they change while greed is running.
+CSV configs and strategy files are reloaded when they change while greed is running.
 
 ## Advanced Configuration
 
@@ -97,7 +97,7 @@ For more advanced configurations, Greed supports a TOML configuration file. The 
 ```toml
 # The interval between each tactic run in seconds
 interval = 300
-# Reload TOML strategy files when they change (CSV files always reload)
+# Reload this file and TOML strategy files when they change (CSV files always reload)
 reload_on_change = true
 # The platform to use for trading (alpaca)
 platform = "alpaca"

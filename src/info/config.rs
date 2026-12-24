@@ -32,7 +32,7 @@ KEYS (all optional)
   interval    integer  seconds between trading loop ticks (default 60)
   reload_on_change
               boolean  reload TOML strategy files when they change, without a
-                       restart (default false)
+                       restart (default false); also covers this file
   strategies  array    [[strategies]] entries, see `greed info strategy`
   tactics     array    [[tactics]] entries, see `greed info tactic`
 
@@ -41,11 +41,12 @@ Top-level `tactics` and `strategies` can be combined. A config with only
 several tactic files.
 
 RELOADING
-  With `reload_on_change = true`, `greed run` and `greed server` check each
-  TOML strategy file every tick and apply changes. CSV files are always
-  checked. An empty file is applied as written. A missing or unreadable file
-  keeps the last good version and logs a warning. Edits to this main config
-  still need a restart. Backtests never reload.
+  With `reload_on_change = true`, `greed run` and `greed server` check this
+  file and each TOML strategy file every tick and apply changes to `interval`,
+  `strategies` and `tactics`. CSV files are always checked. Changing
+  `platform` needs a restart. If a listed strategy file can't be loaded,
+  nothing from the new main config is applied until it can. An empty file is applied as written. A missing or unreadable file
+  keeps the last good version and logs a warning. Backtests never reload.
 
 For a CSV alternative see `greed info config-simple`.
 
