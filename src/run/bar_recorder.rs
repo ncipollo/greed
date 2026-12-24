@@ -18,28 +18,22 @@ const CATCH_UP_DAYS: i64 = 1;
 /// data lag (see `RECENT_DATA_BUFFER_MINUTES`) and the still-forming minute.
 pub struct BarRecorder {
     backfiller: Backfiller,
-    symbols: Vec<AssetSymbol>,
     last_end: Mutex<Option<DateTime<Utc>>>,
 }
 
 impl BarRecorder {
-    pub fn new(
-        platform: Arc<dyn FinancialPlatform>,
-        db_path: PathBuf,
-        symbols: Vec<AssetSymbol>,
-    ) -> Self {
+    pub fn new(platform: Arc<dyn FinancialPlatform>, db_path: PathBuf) -> Self {
         Self {
             backfiller: Backfiller::new(platform, db_path),
-            symbols,
             last_end: Mutex::new(None),
         }
     }
 
-    /// Records any newly completed minutes as of `now`. Does nothing if no new minute has
+    /// Records any newly completed minutes of `symbols` as of `now`. Does nothing if no new minute has
     /// completed since the last call, so calling it every tick fetches at most once a minute.
     /// Failures are logged and swallowed: recording must never stop trading.
-    pub async fn record(&self, now: DateTime<Utc>) {
-        if self.symbols.is_empty() {
+    pub async fn record(&self, symbols: &[AssetSymbol], now: DateTime<Utc>) {
+        if symbols.is_empty() {
             return;
         }
         let end = completed_through(now);
@@ -52,11 +46,11 @@ impl BarRecorder {
             *last_end = Some(end);
         }
         let range = (end - Duration::days(CATCH_UP_DAYS))..end;
-        match self.backfiller.backfill(&self.symbols, range).await {
+        match self.backfiller.backfill(symbols, range).await {
             Ok(report) => debug!(
                 "recorded {} new minute bars for {} symbols",
                 report.total_inserted(),
-                self.symbols.len()
+                symbols.len()
             ),
             Err(e) => warn!("failed to record minute bars: {e}"),
         }
@@ -120,7 +114,11 @@ mod test {
     }
 
     fn recorder(platform: Arc<MockPlatform>, path: &std::path::Path) -> BarRecorder {
-        BarRecorder::new(platform, path.to_path_buf(), vec![AssetSymbol::new("VTI")])
+        BarRecorder::new(platform, path.to_path_buf())
+    }
+
+    fn symbols() -> Vec<AssetSymbol> {
+        vec![AssetSymbol::new("VTI")]
     }
 
     #[test]
@@ -137,7 +135,7 @@ mod test {
             Arc::new(MockPlatform::new().with_bars(bars(&[at(5, 14, 28, 0), at(5, 14, 29, 0)])));
         let recorder = recorder(platform.clone(), &path);
 
-        recorder.record(at(5, 14, 45, 10)).await;
+        recorder.record(&symbols(), at(5, 14, 45, 10)).await;
 
         assert_eq!(count(&path, "stock_bars"), 2);
         assert_eq!(count(&path, "backfill_coverage"), 1);
@@ -153,11 +151,11 @@ mod test {
         let platform = Arc::new(MockPlatform::new());
         let recorder = recorder(platform.clone(), &path);
 
-        recorder.record(at(5, 14, 45, 5)).await;
-        recorder.record(at(5, 14, 45, 20)).await;
-        recorder.record(at(5, 14, 45, 55)).await;
+        recorder.record(&symbols(), at(5, 14, 45, 5)).await;
+        recorder.record(&symbols(), at(5, 14, 45, 20)).await;
+        recorder.record(&symbols(), at(5, 14, 45, 55)).await;
         let after_one_minute = platform.bar_requests().len();
-        recorder.record(at(5, 14, 46, 5)).await;
+        recorder.record(&symbols(), at(5, 14, 46, 5)).await;
 
         assert_eq!(after_one_minute, 1);
         assert_eq!(platform.bar_requests().len(), 2);
@@ -169,11 +167,11 @@ mod test {
         let path = temp_db();
         let platform = Arc::new(MockPlatform::new());
         let first = recorder(platform.clone(), &path);
-        first.record(at(5, 14, 45, 0)).await;
+        first.record(&symbols(), at(5, 14, 45, 0)).await;
 
         // A new recorder (a restarted run) sees the ledger and fetches only the new stretch.
         let second = recorder(platform.clone(), &path);
-        second.record(at(5, 14, 50, 0)).await;
+        second.record(&symbols(), at(5, 14, 50, 0)).await;
 
         let requests = platform.bar_requests();
         let last = requests.last().unwrap();
@@ -190,9 +188,9 @@ mod test {
         );
         let recorder = recorder(platform.clone(), &path);
 
-        recorder.record(at(5, 14, 45, 0)).await;
+        recorder.record(&symbols(), at(5, 14, 45, 0)).await;
         assert_eq!(count(&path, "backfill_coverage"), 0);
-        recorder.record(at(5, 14, 46, 0)).await;
+        recorder.record(&symbols(), at(5, 14, 46, 0)).await;
 
         assert_eq!(platform.bar_requests().len(), 2);
         assert_eq!(count(&path, "backfill_coverage"), 1);
@@ -203,9 +201,9 @@ mod test {
     async fn without_symbols_nothing_is_fetched() {
         let path = temp_db();
         let platform = Arc::new(MockPlatform::new());
-        let recorder = BarRecorder::new(platform.clone(), path.clone(), Vec::new());
+        let recorder = BarRecorder::new(platform.clone(), path.clone());
 
-        recorder.record(at(5, 14, 45, 0)).await;
+        recorder.record(&[], at(5, 14, 45, 0)).await;
 
         assert!(platform.bar_requests().is_empty());
         std::fs::remove_file(&path).ok();
